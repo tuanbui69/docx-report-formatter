@@ -1,0 +1,80 @@
+{
+  "preset": "modern",
+  "meta": {
+    "title": "Platform Reliability & Latency Optimization Report",
+    "subtitle": "Q4 Architecture Audit, Benchmark Results and Action Plan",
+    "report_type": "ENGINEERING TECHNICAL REPORT",
+    "organization": "Core Infrastructure Team",
+    "department": "Backend Platform Group",
+    "report_code": "ENG-REP-2026-04",
+    "author": "Platform Engineering",
+    "reviewer": "Principal Architect",
+    "version": "1.2",
+    "location": "Ho Chi Minh City",
+    "date": "2026-12-11",
+    "cover": true,
+    "toc": true,
+    "auto_number": true,
+    "signature_left_title": "Prepared By",
+    "signature_left_name": "Platform Engineering Lead",
+    "signature_right_title": "Approved By",
+    "signature_right_name": "VP of Engineering"
+  },
+  "sections": [
+    {
+      "title": "Executive Summary",
+      "level": 1,
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "This report summarizes the Q4 latency profiling initiative across the **API Gateway** and **PostgreSQL read-replica cluster**. By introducing connection pooling tuning and query plan indexing, overall P95 latency dropped from `420 ms` to `185 ms` under peak traffic."
+        },
+        {
+          "type": "callout",
+          "kind": "TIP",
+          "title": "Key Outcome",
+          "lines": [
+            "Error rate decreased by 64% during peak batch synchronization windows.",
+            "Database CPU utilization stabilized below 55% without adding new compute nodes."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Benchmark Metrics",
+      "level": 1,
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Table below compares production telemetry captured over two consecutive 14-day observation windows."
+        },
+        {
+          "type": "table",
+          "caption": "Production Latency and Throughput Comparison",
+          "headers": ["Metric", "Baseline (Q3)", "Optimized (Q4)", "Delta"],
+          "rows": [
+            ["P50 API Latency (ms)", "145", "72", "-50.3%"],
+            ["P95 API Latency (ms)", "420", "185", "-56.0%"],
+            ["Sustained Throughput (RPS)", "3,400", "5,150", "+51.5%"],
+            ["5xx Timeout Rate (%)", "0.28", "0.09", "-67.9%"]
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Next Quarter Roadmap",
+      "level": 1,
+      "blocks": [
+        {
+          "type": "list",
+          "ordered": true,
+          "items": [
+            "Roll out adaptive circuit breakers on downstream billing webhooks.",
+            "Enable automated slow-query regression alerts in CI staging pipelines.",
+            "Complete multi-region failover drill before Q1 peak traffic."
+          ]
+        }
+      ]
+    }
+  ]
+}

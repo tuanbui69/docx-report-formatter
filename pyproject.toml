@@ -1,0 +1,22 @@
+[project]
+name = "docx-report-formatter"
+version = "0.1.0"
+description = "Skill và bộ công cụ Python chuẩn hóa, tạo mới báo cáo Word (.docx) chuyên nghiệp và xuất PDF kiểm chứng."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "python-docx>=1.1.0",
+    "lxml>=5.0.0",
+]
+
+[project.optional-dependencies]
+verify = [
+    "pillow>=10.0.0",
+    "pypdf>=4.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/tuanbui69/docx-report-formatter"
+Repository = "https://github.com/tuanbui69/docx-report-formatter"
+Issues = "https://github.com/tuanbui69/docx-report-formatter/issues"

@@ -1,0 +1,56 @@
+{
+  "preset": "vn-standard",
+  "meta": {
+    "title": "TIÊU ĐỀ BÁO CÁO",
+    "subtitle": "Mô tả ngắn gọn nội dung báo cáo",
+    "report_type": "BÁO CÁO KỸ THUẬT",
+    "organization": "TÊN ĐƠN VỊ CHỦ QUẢN",
+    "department": "PHÒNG / BỘ MÔN",
+    "report_code": "BC-2026-01",
+    "author": "Người thực hiện",
+    "reviewer": "Người phê duyệt",
+    "version": "v1.0",
+    "location": "Hà Nội",
+    "date": "Tháng 12 năm 2026",
+    "cover": true,
+    "toc": true,
+    "auto_number": true,
+    "signature_left_title": "Người lập báo cáo",
+    "signature_left_name": "Họ và tên",
+    "signature_right_title": "Phê duyệt",
+    "signature_right_name": "Họ và tên"
+  },
+  "sections": [
+    {
+      "title": "Tổng quan",
+      "level": 1,
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Đoạn văn mở đầu giới thiệu bối cảnh và mục tiêu của báo cáo."
+        },
+        {
+          "type": "callout",
+          "kind": "NOTE",
+          "title": "Lưu ý",
+          "lines": ["Nội dung nhấn mạnh quan trọng."]
+        }
+      ]
+    },
+    {
+      "title": "Kết quả chính",
+      "level": 1,
+      "blocks": [
+        {
+          "type": "table",
+          "caption": "Bảng tổng hợp chỉ số",
+          "headers": ["STT", "Hạng mục", "Giá trị", "Đánh giá"],
+          "rows": [
+            ["1", "Chỉ số A", "99.5%", "Đạt"],
+            ["2", "Chỉ số B", "120 ms", "Tốt"]
+          ]
+        }
+      ]
+    }
+  ]
+}
