@@ -1,84 +1,95 @@
 ---
 name: docx-report-formatter
 description: >-
-  Chuẩn hóa và tạo mới báo cáo kỹ thuật, đồ án, chuyên đề hoặc báo cáo hành chính bằng Microsoft Word (.docx).
-  Hỗ trợ cả hai luồng: (1) định dạng lại file .docx có sẵn (lề, font Unicode, tự nhận diện Heading, chuẩn hóa bảng biểu, co giãn ảnh, tách lỗi giãn chữ, Header/Footer động) và (2) tạo báo cáo .docx mới từ Markdown/JSON kèm trang bìa, mục lục tự động (TOC), đánh số chương/hình/bảng, callout box, code block và chữ ký.
-  Sử dụng skill này khi người dùng yêu cầu định dạng báo cáo Word, chuẩn hóa file báo cáo .docx, xuất báo cáo kỹ thuật/đồ án/chuyên đề từ văn bản hoặc Markdown, hoặc chuyển đổi báo cáo .docx sang PDF để kiểm tra trình bày.
+  Chuẩn hóa và định dạng tài liệu Microsoft Word (.docx) có sẵn theo quy chuẩn Việt Nam (vn-standard):
+  khổ A4 & lề chuẩn (bảo toàn trang ngang), đồng bộ font Unicode 4 vùng (Times New Roman), nhận diện/tạo
+  Style Heading 1-3, bảo vệ trang bìa và danh sách, căn chỉnh bảng biểu và co giãn ảnh vừa vùng in,
+  tách lỗi giãn chữ (\n trong JUSTIFY), thiết lập Header/Footer động và kiểm tra cấu trúc tự động.
+  Tương thích cả các AI Agent cục bộ (Antigravity, Claude Code, Codex, Cursor) lẫn các AI bản web
+  (Gemini Web, ChatGPT Web, Claude Web) nhờ chế độ dự phòng Python thuần không cần thư viện ngoài.
 ---
 
-# Định Dạng & Tạo Báo Cáo Chuyên Nghiệp (.docx)
+# Định Dạng & Chuẩn Hóa Tài Liệu Word (.docx)
 
-Skill này cung cấp quy trình và bộ script Python chuẩn hóa để **tạo mới** hoặc **định dạng lại** tài liệu báo cáo Microsoft Word (`.docx`) cho đồ án, báo cáo kỹ thuật, chuyên đề, và văn bản hành chính Việt Nam — kèm kiểm tra cấu trúc và xuất PDF xác minh trang.
-
----
-
-## 1. Chọn Luồng Xử Lý Phù Hợp
-
-| Nhu cầu của người dùng | Script sử dụng | Đầu vào |
-| :--- | :--- | :--- |
-| **Có sẵn file `.docx` lộn xộn cần chuẩn hóa** | [reformat_report.py](./scripts/reformat_report.py) | File `.docx` gốc |
-| **Tạo báo cáo `.docx` mới từ nội dung/Markdown/JSON** | [build_report.py](./scripts/build_report.py) | File `.md` (kèm frontmatter) hoặc `.json` |
-| **Kiểm tra lỗi hiển thị, cập nhật TOC & xuất PDF** | [export_and_verify.py](./scripts/export_and_verify.py) | File `.docx` đã tạo/chuẩn hóa |
-
-> [!NOTE]
-> Thư viện lõi và preset nằm tại [report_presets.py](./scripts/report_presets.py) và [docx_helpers.py](./scripts/docx_helpers.py).
-> Chỉ phụ thuộc `python-docx` và `lxml` (tùy chọn `Pillow` để giữ tỷ lệ ảnh gốc và `pypdf` để kiểm tra trang PDF).
+Skill này giúp phân tích và chuẩn hóa định dạng cho tài liệu `.docx` có sẵn — chạy thống nhất trên cả **AI Agent cục bộ** (Antigravity, Claude Code, Codex, Cursor...) lẫn **sandbox của AI bản web** (Gemini Web, ChatGPT Web, Claude Web).
 
 ---
 
-## 2. Chọn Preset Định Dạng
+## 1. Nhận Diện Môi Trường & Định Vị Script
 
-Xem bảng thông số đầy đủ tại [vietnam-report-standards.md](./references/vietnam-report-standards.md).
+Trước khi chạy lệnh, xác định vị trí script chính `format_docx.py` và file `.docx` của người dùng:
 
-| Preset | Đối tượng phù hợp | Khổ & Lề (T-B-L-R) | Font & Cỡ chữ | Bề rộng bảng |
-| :--- | :--- | :--- | :--- | :--- |
-| `vn-standard` *(mặc định)* | Báo cáo kỹ thuật, đồ án, chuyên đề tại Việt Nam | A4 (`2.0 - 2.0 - 3.0 - 2.0 cm`) | `Times New Roman`, `13 pt`, Navy `#002060` | `16.0 cm` |
-| `modern` | Báo cáo kỹ thuật quốc tế, doanh nghiệp, kinh doanh | A4 (`2.2 - 2.2 - 2.2 - 2.2 cm`) | `Calibri`, `11 pt`, Classic Blue `#0F4C81` | `16.6 cm` |
-| `vn-admin` | Báo cáo hành chính chuẩn Nghị định 30/2020/NĐ-CP | A4 (`2.0 - 2.0 - 3.0 - 2.0 cm`) | `Times New Roman`, `13.5 pt`, Quốc hiệu & Tiêu ngữ | `16.0 cm` |
+1. **Đường dẫn tới `format_docx.py`** (kiểm tra theo thứ tự ưu tiên):
+   - **AI Agent / Kho mã nguồn chuẩn:** `<thư_mục_chứa_SKILL.md>/scripts/format_docx.py`
+   - **Gói phẳng cho AI bản web:** `<thư_mục_chứa_SKILL.md>/format_docx.py` hoặc ngay tại `./format_docx.py`
+   - **Sandbox upload trên AI bản web:** `/mnt/data/format_docx.py` hoặc `/mnt/user-data/uploads/format_docx.py`
+2. **File `.docx` đầu vào & đầu ra:**
+   - **AI Agent cục bộ:** Dùng đường dẫn file người dùng chỉ định trong workspace hiện tại. Mặc định xuất ra `<ten_file>_formatted.docx` ngay cạnh file gốc (không ghi đè file gốc trừ khi được yêu cầu `--in-place`).
+   - **AI bản web:** Kiểm tra file tải lên trong thư mục hiện tại, `/mnt/data/` (Gemini/ChatGPT) hoặc `/mnt/user-data/uploads/` (Claude Web). Nếu chạy trên Claude Web (thư mục `uploads/` chỉ đọc), `format_docx.py` sẽ tự động xuất file kết quả vào `/mnt/user-data/outputs/<ten>_formatted.docx` (hoặc truyền rõ `-o /mnt/user-data/outputs/...`).
+3. **Trình thông dịch Python & phụ thuộc:**
+   - Trên **Linux / macOS / sandbox AI bản web**: dùng `python3` (hoặc `python`).
+   - Trên **Windows AI Agent**: dùng `py -3` (hoặc Python trong `.venv` nếu dự án có sẵn).
+   - **Không cần tự `pip install`:** `format_docx.py` ưu tiên dùng `python-docx` nếu môi trường đã có sẵn; nếu thiếu hoặc bị chặn mạng, script **tự động chuyển sang `stdlib_fallback.py` (thuần Python)** để xử lý toàn bộ định dạng lõi trên XML sẵn có.
 
 ---
 
-## 3. Quy Trình Thực Thi Chuẩn
+## 2. Quy Chuẩn Mặc Định (`vn-standard`) & Cờ Tùy Biến
 
-### Bước 1: Xác định trình thông dịch Python
-Trên Windows, lệnh `python` đôi khi trỏ vào Microsoft Store alias. Kiểm tra nhanh bằng `py -3 --version` (hoặc Python trong `.venv` của dự án nếu có).
+Skill sử dụng **một preset chuẩn duy nhất** `vn-standard` cho báo cáo và tài liệu Word tại Việt Nam:
 
-### Bước 2A: Trường hợp chuẩn hóa file `.docx` có sẵn
-1. **Không ghi đè file gốc khi chưa được yêu cầu** (mặc định xuất ra `<ten_file>_formatted.docx`).
-2. Chạy [reformat_report.py](./scripts/reformat_report.py) từ thư mục gốc của skill:
-   ```powershell
-   py "scripts/reformat_report.py" "bao_cao_goc.docx" -o "bao_cao_chuan.docx" --preset vn-standard
-   ```
-3. Các tùy chọn hữu ích:
-   - `--header-left "Tên báo cáo"` / `--header-right "Mã tài liệu"` / `--footer-left "Đơn vị"`
-   - `--skip-first-page-hf auto|always|never` (mặc định `auto` giữ sạch trang bìa)
-   - `--no-detect-headings` nếu tài liệu đã có Heading chuẩn và không muốn tự suy luận thêm từ chữ đậm.
+| Thông số | Giá trị chuẩn (`vn-standard`) |
+| :--- | :--- |
+| **Khổ giấy & Hướng** | A4 (`21.0 x 29.7 cm`, tự động bảo toàn trang Ngang `29.7 x 21.0 cm`) |
+| **Lề trang (T - B - L - R)** | `2.0 - 2.0 - 3.0 - 2.0 cm` (bề rộng vùng in Dọc `16.0 cm`, Ngang `24.7 cm`) |
+| **Phông chữ** | `Times New Roman` (đồng bộ 4 vùng Unicode) · Mã nguồn: `Consolas` |
+| **Văn xuôi** | `13.0 pt`, giãn dòng `1.3`, cách đoạn sau `6.0 pt`, căn đều `JUSTIFY`, màu `#1F1F1F` |
+| **Heading 1 / 2 / 3** | H1 `15 pt` Bold IN HOA `#002060` kẻ dưới · H2 `13.5 pt` Bold `#1F497D` · H3 `13 pt` Bold Italic `#2E5A88` |
+| **Bảng & Chú thích** | `11.5 pt`, header nền `#E8EEF5` chữ `#002060` Bold, xen kẽ `#F8FAFC` · Caption `11.5 pt` Italic |
+| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, đánh số `Trang X / Y` |
 
-### Bước 2B: Trường hợp tạo báo cáo mới từ Markdown hoặc JSON
-1. Soạn hoặc chuẩn hóa nội dung nguồn theo cú pháp tại [markdown-report-syntax.md](./references/markdown-report-syntax.md) (có thể sao chép khung mẫu từ [report_frontmatter_template.md](./resources/report_frontmatter_template.md) hoặc [report_json_template.json](./resources/report_json_template.json), và xem ví dụ hoàn chỉnh tại [sample_technical_report.md](./examples/sample_technical_report.md) và [sample_report_config.json](./examples/sample_report_config.json)).
-2. Chạy [build_report.py](./scripts/build_report.py) từ thư mục gốc của skill:
-   ```powershell
-   py "scripts/build_report.py" "report.md" -o "output/report.docx" --preset vn-standard
-   ```
-3. Các cờ tùy chọn nhanh: `--no-cover`, `--no-toc`, `--no-auto-number`.
+### Các cờ tùy biến ghi đè (khi người dùng có yêu cầu riêng)
+- **Font & cỡ chữ:** `--font "Arial"`, `--font-body "..."`, `--font-heading "..."`, `--font-mono "..."`, `--size 12`
+- **Lề & giãn cách:** `--margins "2.0"` hoặc `--margins "2.0,2.0,3.0,2.0"` (`Top,Bottom,Left,Right` cm), `--line-spacing 1.5`, `--space-after 6`, `--align justify|left`, `--indent 1.0`
+- **Tiêu đề Heading:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-detect-headings`
+- **Header / Footer:** `--keep-hf` (giữ nguyên nội dung cũ, chỉ đồng bộ font), `--no-header`, `--no-footer`, `--header-mode auto|keep|none`, `--header-left "..."`, `--header-right "..."`, `--footer-left "..."`, `--skip-first-page-hf auto|always|never`
 
-### Bước 3: Kiểm tra cấu trúc, cập nhật Mục lục (TOC) & Xuất PDF xác minh
-Luôn chạy bước kiểm tra sau khi tạo hoặc chuẩn hóa xong:
-```powershell
-py "scripts/export_and_verify.py" "output/report.docx"
+---
+
+## 3. Quy Trình Thực Thi 3 Bước
+
+Gọi `<FORMAT_SCRIPT>` là đường dẫn tới `format_docx.py` đã định vị ở mục 1 (VD: `"<skill_dir>/scripts/format_docx.py"` hoặc `format_docx.py`), và `<PYTHON>` là `py -3` (Windows) hoặc `python3` (Linux/macOS/Web).
+
+### Bước 1: Phân tích cấu trúc tài liệu (`--inspect`)
+Luôn chạy kiểm tra cấu trúc trước để nắm hiện trạng file `.docx` mà không làm thay đổi file:
+```bash
+<PYTHON> "<FORMAT_SCRIPT>" "tai_lieu.docx" --inspect
 ```
-Script này thực hiện 3 việc:
-1. Kiểm tra kỹ thuật `.docx`: bề rộng bảng không tràn vùng in, ảnh không tràn lề, không có `\n` hay `<w:br/>` bên trong đoạn văn căn đều (`JUSTIFY`), thống kê Heading & Table.
-2. Trên Windows có Microsoft Word: mở nền qua Word COM, cập nhật toàn bộ `TablesOfContents` và `Fields` (để **số trang Mục lục và `Trang X / Y` chính xác 100%** ngay trong file `.docx`), lưu lại `.docx` và xuất PDF vector sắc nét (fallback sang LibreOffice nếu chạy trên Linux/macOS).
-3. Đọc lại PDF bằng `pypdf` (nếu có) để kiểm tra tổng số trang, phát hiện trang trắng bất thường và in tóm tắt từng trang.
+Kết quả JSON trả về cho biết: số section & hướng trang (`portrait`/`landscape`), danh sách font đang dùng, số Heading hiện có & Heading nhận diện được, số bảng/ảnh, trạng thái Header/Footer hiện có và các lỗi cấu trúc đang gặp.
+
+### Bước 2: Định dạng ngay trong 1 lượt
+- Mặc định luôn dùng preset `vn-standard`. Nếu người dùng nêu yêu cầu cụ thể (font, cỡ chữ, lề, giãn dòng, thụt đầu dòng, tắt/giữ header/footer...), ánh xạ thẳng sang các cờ tùy biến tương ứng ở mục 2 và **chạy định dạng xuất file ngay** trong 1 lượt (chỉ hỏi lại trước khi chạy nếu yêu cầu mâu thuẫn hoặc tài liệu có cấu trúc đặc biệt cần xác nhận):
+```bash
+<PYTHON> "<FORMAT_SCRIPT>" "tai_lieu.docx" -o "tai_lieu_formatted.docx"
+```
+- Trường hợp có yêu cầu tùy chỉnh thêm:
+```bash
+<PYTHON> "<FORMAT_SCRIPT>" "tai_lieu.docx" --font "Arial" --size 12 --line-spacing 1.5 --margins "2,2,2,2" --no-h1-border
+```
+- Trên AI Agent cục bộ có cài Microsoft Word (Windows) hoặc LibreOffice (`soffice`), nếu người dùng muốn kiểm tra thêm bản PDF thì truyền cờ `--pdf`.
+
+### Bước 3: Báo cáo kết quả, kiểm tra cấu trúc (Audit) & trả file
+`format_docx.py` **tự động chạy kiểm tra cấu trúc (audit)** ngay sau khi lưu file và in ra:
+- Thống kê section, Heading 1–3, bảng dữ liệu chuẩn hóa, bảng dàn trang được bảo toàn, ảnh đã co giãn, đoạn `JUSTIFY` đã tách ngắt dòng.
+- Trạng thái kiểm tra lỗi (`ĐẠT` hoặc danh sách lỗi còn sót nếu có).
+- Nếu script chạy bằng động cơ `stdlib` và tài liệu gốc chưa có file XML Header/Footer, thông báo rõ lưu ý này cho người dùng.
+- Cuối cùng, **trả/chỉ rõ đường dẫn file `<ten>_formatted.docx`** (trên AI Web hãy trả liên kết tải về từ thư mục đầu ra), tóm tắt ngắn gọn các thay đổi đã áp dụng theo chuẩn `vn-standard` và gợi ý vài chỉnh sửa nhanh (giữ header cũ `--keep-hf`, đổi cỡ chữ/giãn dòng, bỏ kẻ dưới H1...) nếu người dùng muốn tinh chỉnh thêm.
 
 ---
 
-## 4. Các Bất Biến Kỹ Thuật Bắt Buộc (Invariants)
+## 4. Các Bất Biến Kỹ Thuật Bảo Toàn Tài Liệu
 
-Khi tự chỉnh sửa hoặc mở rộng code định dạng Word, phải tuân thủ các nguyên tắc sau:
-1. **Justification Invariant**: Tuyệt đối không đặt `\n` hoặc `<w:br/>` bên trong một đoạn văn có `WD_ALIGN_PARAGRAPH.JUSTIFY` (Word sẽ kéo dãn dòng trước ngắt dòng rộng hết trang). Mỗi gạch đầu dòng, mục số hoặc dòng ngắt đoạn phải là một `paragraph` riêng.
-2. **Unicode 4 vùng `<w:rFonts>`**: Luôn gán đủ `w:ascii`, `w:hAnsi`, `w:cs`, `w:eastAsia` để tiếng Việt có dấu không bị nhảy font khi mở trên máy khác.
-3. **Bảng biểu cố định & chống vỡ trang**: Phải set đủ `tblW`, `tblLayout="fixed"`, `tblGrid` và `tcW` (theo dxa) tính cả ô gộp ngang (`gridSpan`); luôn bật `w:tblHeader` cho hàng tiêu đề và `w:cantSplit` cho các hàng dữ liệu. Giữ nguyên bảng dàn trang không viền (Quốc hiệu, Chữ ký).
-4. **Không mồ côi tiêu đề / chú thích**: Mọi Heading (`H1`–`H3`), ảnh có chú thích dưới và tiêu đề bảng (`Bảng X.`) phía trên bảng đều phải bật `keep_with_next = True`.
-5. **Thao tác XML sạch**: Luôn xóa thẻ XML cũ (`w:shd`, `w:tcMar`, `w:tblBorders`, `w:pgBorders`) và chèn lại đúng thứ tự schema OOXML, tuyệt đối không `.append()` trùng lặp.
+1. **Justification Invariant:** Tự động tách `\n` và `<w:br/>` mềm thành các đoạn riêng trong đoạn văn `JUSTIFY` (bỏ qua đoạn có ảnh, field hoặc hyperlink) để Word không kéo dãn dòng bất thường.
+2. **Unicode 4 vùng + xóa Theme Font:** Gán đủ `w:ascii`, `w:hAnsi`, `w:cs`, `w:eastAsia` và xóa các thuộc tính `w:*Theme` ẩn để tiếng Việt có dấu hiển thị đồng nhất trên mọi máy.
+3. **Bảo vệ trang bìa & `Title`/`Subtitle`:** Không nâng cấp style `Title`/`Subtitle` hoặc nội dung trang bìa section đầu thành `Heading 1/2`; giữ nguyên cỡ chữ lớn căn giữa (`>= 14 pt`).
+4. **Bảo toàn hướng Ngang & Danh sách:** Section đang ở khổ Ngang (`landscape`) được giữ nguyên hướng Ngang và tính riêng bề rộng in cho bảng/ảnh bên trong section đó; đoạn danh sách (`w:numPr`) được giữ nguyên thụt lề treo.
+5. **Bảng cố định & chống vỡ trang:** Bảng dữ liệu bật `tblLayout="fixed"`, `tblGrid` và `tcW` (theo dxa, xử lý cả `gridSpan`), lặp tiêu đề `w:tblHeader`, chống ngắt hàng `w:cantSplit`; bảng dàn trang không viền và hộp 1x1 được giữ nguyên.

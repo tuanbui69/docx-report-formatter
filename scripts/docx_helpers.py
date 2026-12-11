@@ -1,21 +1,23 @@
 """
 docx_helpers.py
 ===============
-Thư viện hàm thao tác Microsoft Word (.docx) và OOXML an toàn, chuẩn hóa.
-Mọi hàm sửa XML đều xóa phần tử trùng lặp và chèn đúng thứ tự schema OOXML
-để tương thích hoàn hảo với Microsoft Word và LibreOffice.
+Thư viện hàm thao tác Microsoft Word (.docx) và OOXML an toàn, chuẩn hóa
+dành riêng cho luồng định dạng tài liệu. Mọi hàm sửa XML đều xóa phần tử
+trùng lặp và chèn đúng thứ tự schema OOXML để tương thích hoàn hảo với
+Microsoft Word, LibreOffice và Google Docs.
 """
 
-import os
 import re
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, List
 
 import docx
+from docx.enum.section import WD_ORIENT
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Cm, Inches, Pt, RGBColor
+from docx.shared import Cm, Pt, RGBColor
 
 from report_presets import ReportPreset
 
@@ -49,6 +51,9 @@ PPR_ORDER = [
     "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl",
     "divId", "cnfStyle", "rPr", "sectPr", "pPrChange",
 ]
+
+THEME_FONT_ATTRS = ("w:asciiTheme", "w:hAnsiTheme", "w:cstheme", "w:eastAsiaTheme")
+FONT_REGION_ATTRS = ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia")
 
 
 def cm_to_dxa(cm_val: float) -> int:
@@ -91,18 +96,37 @@ def remove_xml_child(parent, tag_local: str) -> None:
         parent.remove(existing)
 
 
-def set_run_font(run, font_name: str, size_pt: Optional[float] = None,
-                 bold: Optional[bool] = None, italic: Optional[bool] = None,
-                 color_hex: Optional[str] = None, underline: Optional[bool] = None) -> None:
-    """Thiết lập đầy đủ thuộc tính font (bao gồm 4 vùng ascii/hAnsi/cs/eastAsia cho tiếng Việt)."""
-    run.font.name = font_name
-    rPr = run._r.get_or_add_rPr()
+def _apply_rfonts_element(rPr, font_name: str) -> None:
+    """Gán đủ 4 vùng font và xóa thuộc tính theme font để tránh Word tự nhảy phông."""
     rFonts = rPr.find(qn("w:rFonts"))
     if rFonts is None:
         rFonts = OxmlElement("w:rFonts")
-        rPr.insert(0, rFonts)
-    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
+        r_style = rPr.find(qn("w:rStyle"))
+        if r_style is not None:
+            r_style.addnext(rFonts)
+        else:
+            rPr.insert(0, rFonts)
+    for attr in THEME_FONT_ATTRS:
+        qn_attr = qn(attr)
+        if qn_attr in rFonts.attrib:
+            del rFonts.attrib[qn_attr]
+    for attr in FONT_REGION_ATTRS:
         rFonts.set(qn(attr), font_name)
+
+
+def set_run_font(
+    run,
+    font_name: str,
+    size_pt: Optional[float] = None,
+    bold: Optional[bool] = None,
+    italic: Optional[bool] = None,
+    color_hex: Optional[str] = None,
+    underline: Optional[bool] = None,
+) -> None:
+    """Thiết lập đầy đủ thuộc tính font (bao gồm 4 vùng ascii/hAnsi/cs/eastAsia cho tiếng Việt)."""
+    run.font.name = font_name
+    rPr = run._r.get_or_add_rPr()
+    _apply_rfonts_element(rPr, font_name)
 
     if size_pt is not None:
         run.font.size = Pt(size_pt)
@@ -116,18 +140,18 @@ def set_run_font(run, font_name: str, size_pt: Optional[float] = None,
         run.font.underline = underline
 
 
-def set_style_font(style, font_name: str, size_pt: Optional[float] = None,
-                   bold: Optional[bool] = None, italic: Optional[bool] = None,
-                   color_hex: Optional[str] = None) -> None:
+def set_style_font(
+    style,
+    font_name: str,
+    size_pt: Optional[float] = None,
+    bold: Optional[bool] = None,
+    italic: Optional[bool] = None,
+    color_hex: Optional[str] = None,
+) -> None:
     """Cấu hình font đầy đủ cho một Word Style."""
     style.font.name = font_name
     rPr = style.element.get_or_add_rPr()
-    rFonts = rPr.find(qn("w:rFonts"))
-    if rFonts is None:
-        rFonts = OxmlElement("w:rFonts")
-        rPr.insert(0, rFonts)
-    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
-        rFonts.set(qn(attr), font_name)
+    _apply_rfonts_element(rPr, font_name)
 
     if size_pt is not None:
         style.font.size = Pt(size_pt)
@@ -139,21 +163,86 @@ def set_style_font(style, font_name: str, size_pt: Optional[float] = None,
         style.font.color.rgb = hex_to_rgb(color_hex)
 
 
-def configure_page_setup(section, preset: ReportPreset) -> None:
-    """Thiết lập khổ giấy và lề trang cho một section."""
-    section.page_width = Cm(preset.page_width_cm)
-    section.page_height = Cm(preset.page_height_cm)
+def ensure_paragraph_style(
+    doc: docx.Document,
+    style_name: str,
+    base_style=None,
+    outline_level: Optional[int] = None,
+):
+    """
+    Tìm style đoạn văn theo tên/ID; nếu file .docx gốc thiếu (Google Docs, WPS, PDF->Word)
+    thì tự tạo mới để tránh KeyError và gắn outlineLvl cho TOC.
+    """
+    target_lower = style_name.strip().lower()
+    target_compact = target_lower.replace(" ", "")
+    style = None
+
+    try:
+        style = doc.styles[style_name]
+    except KeyError:
+        for st in doc.styles:
+            if st.type != WD_STYLE_TYPE.PARAGRAPH:
+                continue
+            sname = (st.name or "").strip().lower()
+            sid = (st.style_id or "").strip().lower()
+            if sname == target_lower or sid == target_compact:
+                style = st
+                break
+
+    if style is None:
+        style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
+        style.quick_style = True
+        if base_style is not None:
+            style.base_style = base_style
+
+    if outline_level is not None:
+        pPr = style.element.get_or_add_pPr()
+        outline_el = parse_xml(f'<w:outlineLvl {nsdecls("w")} w:val="{outline_level}"/>')
+        set_xml_child_ordered(pPr, outline_el, "outlineLvl", PPR_ORDER)
+
+    return style
+
+
+def section_is_landscape(section) -> bool:
+    """Kiểm tra một section có đang ở khổ Ngang (Landscape) hay không."""
+    if section.orientation == WD_ORIENT.LANDSCAPE:
+        return True
+    pw = section.page_width or 0
+    ph = section.page_height or 0
+    return pw > ph and ph > 0
+
+
+def configure_page_setup(
+    section,
+    preset: ReportPreset,
+    preserve_orientation: bool = True,
+) -> float:
+    """
+    Thiết lập khổ giấy và lề trang cho một section (giữ nguyên hướng Ngang nếu có)
+    và trả về bề rộng vùng in khả dụng (cm) của section đó.
+    """
+    is_land = preserve_orientation and section_is_landscape(section)
+    if is_land:
+        section.orientation = WD_ORIENT.LANDSCAPE
+        section.page_width = Cm(preset.page_height_cm)
+        section.page_height = Cm(preset.page_width_cm)
+    else:
+        section.orientation = WD_ORIENT.PORTRAIT
+        section.page_width = Cm(preset.page_width_cm)
+        section.page_height = Cm(preset.page_height_cm)
+
     section.top_margin = Cm(preset.margin_top_cm)
     section.bottom_margin = Cm(preset.margin_bottom_cm)
     section.left_margin = Cm(preset.margin_left_cm)
     section.right_margin = Cm(preset.margin_right_cm)
     section.header_distance = Cm(preset.header_distance_cm)
     section.footer_distance = Cm(preset.footer_distance_cm)
+    return preset.printable_width_for_section(is_landscape=is_land)
 
 
 def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     """Chuẩn hóa bộ styles gốc (Normal, Heading 1..3) theo preset."""
-    normal = doc.styles["Normal"]
+    normal = ensure_paragraph_style(doc, "Normal")
     set_style_font(
         normal,
         preset.font_body,
@@ -174,7 +263,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     pf.first_line_indent = Cm(preset.first_line_indent_cm)
 
     # Heading 1
-    h1 = doc.styles["Heading 1"]
+    h1 = ensure_paragraph_style(doc, "Heading 1", base_style=normal, outline_level=0)
     set_style_font(
         h1,
         preset.font_heading,
@@ -192,7 +281,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     h1_pf.first_line_indent = Cm(0)
 
     # Heading 2
-    h2 = doc.styles["Heading 2"]
+    h2 = ensure_paragraph_style(doc, "Heading 2", base_style=normal, outline_level=1)
     set_style_font(
         h2,
         preset.font_heading,
@@ -210,7 +299,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     h2_pf.first_line_indent = Cm(0)
 
     # Heading 3
-    h3 = doc.styles["Heading 3"]
+    h3 = ensure_paragraph_style(doc, "Heading 3", base_style=normal, outline_level=2)
     set_style_font(
         h3,
         preset.font_heading,
@@ -248,36 +337,23 @@ def set_paragraph_bottom_border(paragraph, color_hex: str, sz: str = "6", space:
     set_xml_child_ordered(pPr, pBdr, "pBdr", PPR_ORDER)
 
 
-def set_section_page_border(section, color_hex: str = "002060", val: str = "double",
-                            sz: str = "12", space: str = "24") -> None:
-    """Thêm khung viền quanh trang (dùng cho trang bìa báo cáo chuẩn Việt Nam)."""
-    sectPr = section._sectPr
-    pgBorders = parse_xml(
-        f'<w:pgBorders {nsdecls("w")} w:offsetFrom="page">'
-        f'<w:top w:val="{val}" w:sz="{sz}" w:space="{space}" w:color="{color_hex}"/>'
-        f'<w:left w:val="{val}" w:sz="{sz}" w:space="{space}" w:color="{color_hex}"/>'
-        f'<w:bottom w:val="{val}" w:sz="{sz}" w:space="{space}" w:color="{color_hex}"/>'
-        f'<w:right w:val="{val}" w:sz="{sz}" w:space="{space}" w:color="{color_hex}"/>'
-        f'</w:pgBorders>'
-    )
-    set_xml_child_ordered(sectPr, pgBorders, "pgBorders", SECTPR_ORDER)
+def remove_paragraph_bottom_border(paragraph) -> None:
+    """Xóa đường kẻ bên dưới đoạn văn nếu có."""
+    pPr = paragraph._p.pPr
+    if pPr is not None:
+        remove_xml_child(pPr, "pBdr")
 
 
-def clear_section_page_border(section) -> None:
-    """Xóa khung viền trang (đảm bảo các trang nội dung không dính viền trang bìa)."""
-    remove_xml_child(section._sectPr, "pgBorders")
-
-
-def set_section_page_number_start(section, start: int = 1) -> None:
-    """Đặt lại số trang bắt đầu từ giá trị chỉ định (thường dùng cho section nội dung)."""
-    sectPr = section._sectPr
-    pgNumType = parse_xml(f'<w:pgNumType {nsdecls("w")} w:start="{start}"/>')
-    set_xml_child_ordered(sectPr, pgNumType, "pgNumType", SECTPR_ORDER)
-
-
-def add_field(paragraph, field_name: str, font_name: str, size_pt: float,
-              italic: bool = False, bold: bool = False, color_hex: str = "595959",
-              placeholder: str = "1") -> None:
+def add_field(
+    paragraph,
+    field_name: str,
+    font_name: str,
+    size_pt: float,
+    italic: bool = False,
+    bold: bool = False,
+    color_hex: str = "595959",
+    placeholder: str = "1",
+) -> None:
     """Chèn mã trường động Word (PAGE, NUMPAGES, SECTIONPAGES...)."""
     r_begin = paragraph.add_run()
     set_run_font(r_begin, font_name, size_pt, bold=bold, italic=italic, color_hex=color_hex)
@@ -301,104 +377,111 @@ def add_field(paragraph, field_name: str, font_name: str, size_pt: float,
     r_end._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
 
 
-def setup_header_footer(section, preset: ReportPreset, header_left: str = "",
-                        header_right: str = "", footer_left: str = "",
-                        different_first_page: bool = False,
-                        use_section_pages: bool = False) -> None:
+def _clear_header_or_footer_content(part) -> None:
+    """Xóa sạch nội dung văn bản và đường kẻ dư thừa trong Header/Footer."""
+    if not part.paragraphs:
+        return
+    first_p = part.paragraphs[0]
+    first_p.text = ""
+    remove_paragraph_bottom_border(first_p)
+    for extra_p in list(part.paragraphs[1:]):
+        p_el = extra_p._p
+        parent = p_el.getparent()
+        if parent is not None:
+            parent.remove(p_el)
+
+
+def sync_existing_header_footer_fonts(section, preset: ReportPreset) -> None:
+    """Giữ nguyên nội dung Header/Footer gốc nhưng đồng bộ font Unicode 4 vùng."""
+    for hf_part in (section.header, section.footer, section.first_page_header, section.first_page_footer):
+        if hf_part is None:
+            continue
+        for p in hf_part.paragraphs:
+            for r in p.runs:
+                set_run_font(r, preset.font_body)
+        for tbl in hf_part.tables:
+            for row in tbl.rows:
+                for cell in row.cells:
+                    for cp in cell.paragraphs:
+                        for r in cp.runs:
+                            set_run_font(r, preset.font_body)
+
+
+def setup_header_footer(
+    section,
+    preset: ReportPreset,
+    header_left: str = "",
+    header_right: str = "",
+    footer_left: str = "",
+    different_first_page: bool = False,
+    use_section_pages: bool = False,
+    section_printable_cm: Optional[float] = None,
+    include_header: bool = True,
+    include_footer: bool = True,
+    clear_header: bool = False,
+    clear_footer: bool = False,
+) -> None:
     """Thiết lập Header (có đường kẻ mảnh) và Footer (Trang X / Y) cho section."""
     section.different_first_page_header_footer = different_first_page
     if different_first_page:
-        # Đảm bảo trang đầu của section (nếu dùng làm bìa) hoàn toàn sạch
-        for p in section.first_page_header.paragraphs:
-            p.text = ""
-        for p in section.first_page_footer.paragraphs:
-            p.text = ""
+        _clear_header_or_footer_content(section.first_page_header)
+        _clear_header_or_footer_content(section.first_page_footer)
 
-    printable_cm = preset.printable_width_cm
+    printable_cm = section_printable_cm if section_printable_cm is not None else preset.printable_width_cm
     color_muted = preset.colors.muted
 
     # Header
     header = section.header
     header.is_linked_to_previous = False
-    hp = header.paragraphs[0]
-    hp.text = ""
-    hp.paragraph_format.space_before = Pt(0)
-    hp.paragraph_format.space_after = Pt(4)
-    hp.paragraph_format.tab_stops.clear_all()
-    hp.paragraph_format.tab_stops.add_tab_stop(Cm(printable_cm), WD_TAB_ALIGNMENT.RIGHT)
-
-    if header_left or header_right:
-        hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        if header_left:
-            r_hl = hp.add_run(header_left)
-            set_run_font(r_hl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        if header_right:
-            r_tab = hp.add_run("\t" + header_right)
-            set_run_font(r_tab, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        set_paragraph_bottom_border(hp, preset.colors.border, sz="4", space="3")
+    if clear_header or not include_header:
+        if clear_header:
+            _clear_header_or_footer_content(header)
     else:
-        remove_xml_child(hp._p.get_or_add_pPr(), "pBdr")
+        _clear_header_or_footer_content(header)
+        hp = header.paragraphs[0]
+        hp.paragraph_format.space_before = Pt(0)
+        hp.paragraph_format.space_after = Pt(4)
+        hp.paragraph_format.tab_stops.clear_all()
+        hp.paragraph_format.tab_stops.add_tab_stop(Cm(printable_cm), WD_TAB_ALIGNMENT.RIGHT)
+
+        if header_left or header_right:
+            hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            if header_left:
+                r_hl = hp.add_run(header_left)
+                set_run_font(r_hl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+            if header_right:
+                r_tab = hp.add_run("\t" + header_right)
+                set_run_font(r_tab, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+            set_paragraph_bottom_border(hp, preset.colors.border, sz="4", space="3")
 
     # Footer
     footer = section.footer
     footer.is_linked_to_previous = False
-    fp = footer.paragraphs[0]
-    fp.text = ""
-    fp.paragraph_format.space_before = Pt(4)
-    fp.paragraph_format.space_after = Pt(0)
-    fp.paragraph_format.tab_stops.clear_all()
-    fp.paragraph_format.tab_stops.add_tab_stop(Cm(printable_cm), WD_TAB_ALIGNMENT.RIGHT)
-    fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
-    if footer_left:
-        r_fl = fp.add_run(footer_left + "\t")
-        set_run_font(r_fl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+    if clear_footer or not include_footer:
+        if clear_footer:
+            _clear_header_or_footer_content(footer)
     else:
-        fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        _clear_header_or_footer_content(footer)
+        fp = footer.paragraphs[0]
+        fp.paragraph_format.space_before = Pt(4)
+        fp.paragraph_format.space_after = Pt(0)
+        fp.paragraph_format.tab_stops.clear_all()
+        fp.paragraph_format.tab_stops.add_tab_stop(Cm(printable_cm), WD_TAB_ALIGNMENT.RIGHT)
+        fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
-    r_lbl = fp.add_run(f"{preset.page_number_label} ")
-    set_run_font(r_lbl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-    add_field(fp, "PAGE", preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-    r_slash = fp.add_run(" / ")
-    set_run_font(r_slash, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-    total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
-    add_field(fp, total_field, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        if footer_left:
+            r_fl = fp.add_run(footer_left + "\t")
+            set_run_font(r_fl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        else:
+            fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
-
-def add_toc_section(doc: docx.Document, preset: ReportPreset, toc_title: str = "MỤC LỤC") -> None:
-    """Chèn trang Mục lục tự động (Word TOC field)."""
-    p_title = doc.add_paragraph()
-    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.space_before = Pt(6)
-    p_title.paragraph_format.space_after = Pt(12)
-    p_title.paragraph_format.keep_with_next = True
-    r_t = p_title.add_run(toc_title)
-    set_run_font(r_t, preset.font_heading, preset.h1_size_pt, bold=True, color_hex=preset.colors.primary)
-
-    p_toc = doc.add_paragraph()
-    p_toc.paragraph_format.space_before = Pt(0)
-    p_toc.paragraph_format.space_after = Pt(6)
-
-    r_begin = p_toc.add_run()
-    r_begin._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
-
-    r_instr = p_toc.add_run()
-    r_instr._r.append(
-        parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText>')
-    )
-
-    r_sep = p_toc.add_run()
-    r_sep._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
-
-    r_hint = p_toc.add_run(
-        "[Mục lục tự động: nhấn F9 trong Microsoft Word hoặc chạy export_and_verify.py để cập nhật số trang]"
-    )
-    set_run_font(r_hint, preset.font_body, preset.body_size_pt - 1, italic=True, color_hex=preset.colors.muted)
-
-    r_end = p_toc.add_run()
-    r_end._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
-
-    doc.add_page_break()
+        r_lbl = fp.add_run(f"{preset.page_number_label} ")
+        set_run_font(r_lbl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        add_field(fp, "PAGE", preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        r_slash = fp.add_run(" / ")
+        set_run_font(r_slash, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
+        add_field(fp, total_field, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
 
 
 def set_cell_background(cell, fill_hex: str) -> None:
@@ -429,8 +512,13 @@ def set_cell_width_dxa(cell, width_dxa: int) -> None:
     set_xml_child_ordered(tcPr, tcW, "tcW", TCPR_ORDER)
 
 
-def set_table_borders(table, color_hex: str = "A6B1C2", sz: str = "4",
-                      val: str = "single", inside_v: bool = True) -> None:
+def set_table_borders(
+    table,
+    color_hex: str = "A6B1C2",
+    sz: str = "4",
+    val: str = "single",
+    inside_v: bool = True,
+) -> None:
     """Thiết lập viền bảng thanh mảnh (xóa viền cũ trước khi gán)."""
     tblPr = table._tbl.tblPr
     v_val = val if inside_v else "none"
@@ -461,7 +549,6 @@ def set_table_fixed_widths(table, col_widths_cm: Sequence[float]) -> None:
     tblLayout = parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>')
     set_xml_child_ordered(tblPr, tblLayout, "tblLayout", TBLPR_ORDER)
 
-    # Cập nhật tblGrid
     tblGrid = table._tbl.tblGrid
     if tblGrid is None:
         tblGrid = OxmlElement("w:tblGrid")
@@ -486,6 +573,27 @@ def set_table_fixed_widths(table, col_widths_cm: Sequence[float]) -> None:
                     next_idx += 1
                 set_cell_width_dxa(row.cells[idx], span_dxa)
                 idx = next_idx
+        else:
+            # Hàng có cấu trúc gộp cột bất quy tắc: tính theo gridSpan thực tế của từng w:tc
+            col_cursor = 0
+            seen_tcs = set()
+            for cell in row.cells:
+                tc = cell._tc
+                if tc in seen_tcs:
+                    continue
+                seen_tcs.add(tc)
+                tcPr = tc.tcPr
+                gs_el = tcPr.find(qn("w:gridSpan")) if tcPr is not None else None
+                try:
+                    span = int(gs_el.get(qn("w:val"), "1")) if gs_el is not None else 1
+                except ValueError:
+                    span = 1
+                span = max(1, span)
+                if col_cursor < len(col_dxas):
+                    end_idx = min(len(col_dxas), col_cursor + span)
+                    span_dxa = sum(col_dxas[col_cursor:end_idx])
+                    set_cell_width_dxa(cell, span_dxa)
+                col_cursor += span
 
 
 def set_row_repeat_header(row, enabled: bool = True) -> None:
@@ -504,40 +612,71 @@ def set_row_cant_split(row, enabled: bool = True) -> None:
         trPr.append(OxmlElement("w:cantSplit"))
 
 
-def is_borderless_layout_table(table) -> bool:
-    """Nhận diện bảng dàn trang không viền (như Quốc hiệu, Chữ ký, Header 2 cột)."""
-    tblPr = table._tbl.tblPr
+def _style_has_visible_borders(style) -> bool:
+    """Kiểm tra style của bảng có định nghĩa viền hiển thị hay không."""
+    if style is None:
+        return False
+    style_name = (style.name or "").lower()
+    if "grid" in style_name:
+        return True
+    tblPr = style._element.find(qn("w:tblPr"))
+    if tblPr is None:
+        return False
     tblBorders = tblPr.find(qn("w:tblBorders"))
-    if tblBorders is not None:
-        vals = [child.get(qn("w:val")) for child in tblBorders]
-        if vals and all(v in ("none", "nil") for v in vals):
-            return True
-    style_name = table.style.name.lower() if table.style and table.style.name else ""
-    if "normal" in style_name and tblBorders is None:
-        has_cell_border = False
-        explicit_none = False
-        for row in table.rows:
-            for cell in row.cells:
-                tcPr = cell._tc.tcPr
-                if tcPr is not None:
-                    tcB = tcPr.find(qn("w:tcBorders"))
-                    if tcB is not None:
-                        bvals = [c.get(qn("w:val")) for c in tcB]
-                        if bvals and all(v in ("none", "nil") for v in bvals):
-                            explicit_none = True
-                        elif any(v not in ("none", "nil", None) for v in bvals):
-                            has_cell_border = True
-        if explicit_none and not has_cell_border:
-            return True
-        if not has_cell_border and len(table.rows) == 1 and len(table.columns) <= 2:
+    if tblBorders is None:
+        return False
+    for child in tblBorders:
+        val = child.get(qn("w:val"))
+        if val not in (None, "none", "nil"):
             return True
     return False
 
 
-def format_data_table(table, preset: ReportPreset, col_widths_cm: Optional[Sequence[float]] = None,
-                      has_header: bool = True, align_numeric_right: bool = True) -> None:
-    """Chuẩn hóa toàn diện một bảng dữ liệu trong báo cáo."""
-    printable_cm = preset.printable_width_cm
+def is_borderless_layout_table(table) -> bool:
+    """Nhận diện bảng dàn trang không viền (như Quốc hiệu, Chữ ký, Header 2 cột)."""
+    tblPr = table._tbl.tblPr
+    tblBorders = tblPr.find(qn("w:tblBorders")) if tblPr is not None else None
+    if tblBorders is not None:
+        vals = [child.get(qn("w:val")) for child in tblBorders]
+        if vals and all(v in ("none", "nil") for v in vals):
+            return True
+        if any(v not in (None, "none", "nil") for v in vals):
+            return False
+
+    style_has_borders = _style_has_visible_borders(table.style)
+    has_cell_border = False
+    explicit_none = False
+    for row in table.rows:
+        for cell in row.cells:
+            tcPr = cell._tc.tcPr
+            if tcPr is not None:
+                tcB = tcPr.find(qn("w:tcBorders"))
+                if tcB is not None:
+                    bvals = [c.get(qn("w:val")) for c in tcB]
+                    if bvals and all(v in ("none", "nil") for v in bvals):
+                        explicit_none = True
+                    elif any(v not in ("none", "nil", None) for v in bvals):
+                        has_cell_border = True
+
+    if explicit_none and not has_cell_border:
+        return True
+    if not style_has_borders and not has_cell_border:
+        if len(table.rows) <= 2 and len(table.columns) <= 2:
+            return True
+    return False
+
+
+def format_data_table(
+    table,
+    preset: ReportPreset,
+    col_widths_cm: Optional[Sequence[float]] = None,
+    has_header: bool = True,
+    align_numeric_right: bool = True,
+    printable_width_cm: Optional[float] = None,
+    is_mono_fn: Optional[Callable[[object], bool]] = None,
+) -> None:
+    """Chuẩn hóa toàn diện một bảng dữ liệu trong tài liệu."""
+    printable_cm = printable_width_cm if printable_width_cm is not None else preset.printable_width_cm
     num_cols = max((len(r.cells) for r in table.rows), default=1)
 
     if col_widths_cm is None:
@@ -560,10 +699,9 @@ def format_data_table(table, preset: ReportPreset, col_widths_cm: Optional[Seque
 
         seen_tc = set()
         for c_idx, cell in enumerate(row.cells):
-            tc_id = id(cell._tc)
-            if tc_id in seen_tc:
+            if cell._tc in seen_tc:
                 continue
-            seen_tc.add(tc_id)
+            seen_tc.add(cell._tc)
 
             cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
             set_cell_margins(cell, top=90, bottom=90, left=120, right=120)
@@ -585,7 +723,10 @@ def format_data_table(table, preset: ReportPreset, col_widths_cm: Optional[Seque
                 p.paragraph_format.space_before = Pt(1)
                 p.paragraph_format.space_after = Pt(1)
                 p.paragraph_format.line_spacing = 1.15
-                p.paragraph_format.first_line_indent = Cm(0)
+                pPr = p._p.pPr
+                has_num_pr = pPr is not None and pPr.find(qn("w:numPr")) is not None
+                if not has_num_pr:
+                    p.paragraph_format.first_line_indent = Cm(0)
 
                 if is_hdr:
                     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -597,6 +738,14 @@ def format_data_table(table, preset: ReportPreset, col_widths_cm: Optional[Seque
                     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
                 for run in p.runs:
+                    if is_mono_fn and is_mono_fn(run):
+                        set_run_font(
+                            run,
+                            preset.font_mono,
+                            size_pt=max(8.5, preset.table_font_size_pt - 1.0),
+                            color_hex=preset.colors.secondary,
+                        )
+                        continue
                     fg = preset.colors.table_header_fg if is_hdr else preset.colors.text
                     bold_val = preset.table_header_bold if is_hdr else run.bold
                     set_run_font(
@@ -619,16 +768,13 @@ def compute_smart_col_widths(table, total_width_cm: float) -> List[float]:
             continue
         for c_idx, cell in enumerate(row.cells):
             text_len = max((len(line.strip()) for line in cell.text.splitlines()), default=0)
-            # Ưu tiên cột STT nhỏ gọn
             if r_idx == 0 and cell.text.strip().upper() in ("STT", "#"):
                 max_lens[c_idx] = min(max_lens[c_idx], 4.0)
             else:
-                # Giới hạn trọng số tránh cột quá hẹp hoặc quá rộng
                 weight = min(max(text_len, 4), 48)
                 if weight > max_lens[c_idx]:
                     max_lens[c_idx] = float(weight)
 
-    # Giảm hệ số nếu cột 0 là STT
     if table.rows and len(table.rows[0].cells) == num_cols:
         first_hdr = table.rows[0].cells[0].text.strip().upper()
         if first_hdr in ("STT", "#"):
@@ -639,527 +785,8 @@ def compute_smart_col_widths(table, total_width_cm: float) -> List[float]:
     raw_widths = [max(min_col, total_width_cm * (w / total_weight)) for w in max_lens]
     scale = total_width_cm / sum(raw_widths)
     widths = [round(w * scale, 2) for w in raw_widths]
-    # Bù sai số làm tròn vào cột rộng nhất
     diff = round(total_width_cm - sum(widths), 2)
     if diff != 0 and widths:
         max_idx = max(range(len(widths)), key=lambda i: widths[i])
         widths[max_idx] = round(widths[max_idx] + diff, 2)
     return widths
-
-
-def add_callout_box(doc: docx.Document, preset: ReportPreset, kind: str,
-                    title: str, lines: Sequence[str]) -> None:
-    """Tạo hộp thông báo/ghi chú (NOTE, TIP, WARNING, IMPORTANT) có thanh viền trái nổi bật."""
-    kind_upper = kind.strip().upper()
-    if kind_upper in ("WARNING", "CAUTION"):
-        bg = preset.colors.callout_warn_bg
-        border = preset.colors.callout_warn_border
-        default_title = "Cảnh báo" if preset.name.startswith("vn") else "Warning"
-    elif kind_upper == "TIP":
-        bg = preset.colors.callout_tip_bg
-        border = preset.colors.callout_tip_border
-        default_title = "Gợi ý" if preset.name.startswith("vn") else "Tip"
-    else:
-        bg = preset.colors.callout_note_bg
-        border = preset.colors.callout_note_border
-        default_title = "Lưu ý" if kind_upper == "IMPORTANT" else (
-            "Ghi chú" if preset.name.startswith("vn") else "Note"
-        )
-
-    tbl = doc.add_table(rows=1, cols=1)
-    set_table_fixed_widths(tbl, [preset.printable_width_cm])
-    set_row_cant_split(tbl.rows[0], enabled=True)
-
-    # Xóa viền chung, chỉ gắn viền trái dày
-    tblPr = tbl._tbl.tblPr
-    borders = parse_xml(
-        f'<w:tblBorders {nsdecls("w")}>'
-        f'<w:top w:val="single" w:sz="4" w:space="0" w:color="{bg}"/>'
-        f'<w:left w:val="single" w:sz="24" w:space="0" w:color="{border}"/>'
-        f'<w:bottom w:val="single" w:sz="4" w:space="0" w:color="{bg}"/>'
-        f'<w:right w:val="single" w:sz="4" w:space="0" w:color="{bg}"/>'
-        f'</w:tblBorders>'
-    )
-    set_xml_child_ordered(tblPr, borders, "tblBorders", TBLPR_ORDER)
-
-    cell = tbl.cell(0, 0)
-    set_cell_background(cell, bg)
-    set_cell_margins(cell, top=120, bottom=120, left=180, right=150)
-
-    p0 = cell.paragraphs[0]
-    p0.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    p0.paragraph_format.space_before = Pt(0)
-    p0.paragraph_format.space_after = Pt(3)
-    p0.paragraph_format.line_spacing = 1.2
-    r_title = p0.add_run(title or default_title)
-    set_run_font(r_title, preset.font_body, preset.body_size_pt - 0.5, bold=True, color_hex=border)
-
-    for idx, text in enumerate(lines):
-        p = cell.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.space_before = Pt(0)
-        p.paragraph_format.space_after = Pt(2 if idx < len(lines) - 1 else 0)
-        p.paragraph_format.line_spacing = 1.2
-        r = p.add_run(text)
-        set_run_font(r, preset.font_body, preset.body_size_pt - 0.5, color_hex=preset.colors.text)
-
-    # Tạo khoảng cách nhỏ sau hộp callout
-    sp = doc.add_paragraph()
-    sp.paragraph_format.space_before = Pt(0)
-    sp.paragraph_format.space_after = Pt(4)
-    sp.paragraph_format.line_spacing = 1.0
-
-
-def add_code_block(doc: docx.Document, preset: ReportPreset, code_lines: Sequence[str],
-                   language: str = "") -> None:
-    """Chèn khối mã nguồn / log với font monospace, nền xám nhạt và viền mảnh."""
-    tbl = doc.add_table(rows=1, cols=1)
-    set_table_fixed_widths(tbl, [preset.printable_width_cm])
-    set_table_borders(tbl, color_hex=preset.colors.code_border, sz="4", val="single", inside_v=False)
-
-    cell = tbl.cell(0, 0)
-    set_cell_background(cell, preset.colors.code_bg)
-    set_cell_margins(cell, top=110, bottom=110, left=150, right=150)
-
-    p = cell.paragraphs[0]
-    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    p.paragraph_format.space_before = Pt(0)
-    p.paragraph_format.space_after = Pt(0)
-    p.paragraph_format.line_spacing = 1.1
-
-    if language:
-        p_lang = p
-        r_lang = p_lang.add_run(f"[{language}]")
-        set_run_font(r_lang, preset.font_mono, 8.5, bold=True, color_hex=preset.colors.muted)
-        p_lang.paragraph_format.space_after = Pt(3)
-        p = cell.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.space_before = Pt(0)
-        p.paragraph_format.space_after = Pt(0)
-        p.paragraph_format.line_spacing = 1.1
-
-    for idx, line in enumerate(code_lines):
-        if idx > 0:
-            p = cell.add_paragraph()
-            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            p.paragraph_format.space_before = Pt(0)
-            p.paragraph_format.space_after = Pt(0)
-            p.paragraph_format.line_spacing = 1.1
-        r = p.add_run(line if line != "" else " ")
-        set_run_font(r, preset.font_mono, 9.5, color_hex=preset.colors.text)
-
-    sp = doc.add_paragraph()
-    sp.paragraph_format.space_before = Pt(0)
-    sp.paragraph_format.space_after = Pt(4)
-    sp.paragraph_format.line_spacing = 1.0
-
-
-def add_caption(doc: docx.Document, preset: ReportPreset, label: str, text: str,
-                above_object: bool = False) -> None:
-    """Thêm dòng chú thích Bảng hoặc Hình chuẩn hóa."""
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.first_line_indent = Cm(0)
-    p.paragraph_format.line_spacing = 1.15
-    if above_object:
-        p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(3)
-        p.paragraph_format.keep_with_next = True
-    else:
-        p.paragraph_format.space_before = Pt(3)
-        p.paragraph_format.space_after = Pt(8)
-        p.paragraph_format.keep_with_next = False
-
-    r_lbl = p.add_run(label + " ")
-    set_run_font(r_lbl, preset.font_body, preset.caption_size_pt, bold=True,
-                 italic=preset.caption_italic, color_hex=preset.colors.secondary)
-    r_txt = p.add_run(text)
-    set_run_font(r_txt, preset.font_body, preset.caption_size_pt, bold=False,
-                 italic=preset.caption_italic, color_hex=preset.colors.muted)
-
-
-def add_image_with_caption(doc: docx.Document, preset: ReportPreset, image_path: str,
-                           caption_text: str = "", figure_num: Optional[int] = None,
-                           max_width_cm: Optional[float] = None) -> None:
-    """Chèn ảnh căn giữa, tự co giãn vừa vùng in và thêm chú thích Hình X."""
-    if not os.path.exists(image_path):
-        p_miss = doc.add_paragraph()
-        p_miss.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        r_miss = p_miss.add_run(f"[Không tìm thấy hình ảnh: {image_path}]")
-        set_run_font(r_miss, preset.font_body, preset.caption_size_pt, italic=True, color_hex="990000")
-        return
-
-    target_max = min(max_width_cm or preset.printable_width_cm, preset.printable_width_cm)
-    p_img = doc.add_paragraph()
-    p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_img.paragraph_format.space_before = Pt(6)
-    p_img.paragraph_format.space_after = Pt(2)
-    p_img.paragraph_format.first_line_indent = Cm(0)
-    if caption_text:
-        p_img.paragraph_format.keep_with_next = True
-
-    run = p_img.add_run()
-    width_arg = Cm(target_max)
-    try:
-        from PIL import Image
-        with Image.open(image_path) as im:
-            w_px, h_px = im.size
-            dpi_x = im.info.get("dpi", (96, 96))[0] or 96
-            natural_cm = w_px / dpi_x * 2.54
-            if 0 < natural_cm < target_max:
-                width_arg = Cm(natural_cm)
-    except Exception:
-        pass
-    run.add_picture(image_path, width=width_arg)
-
-    if caption_text:
-        prefix = f"Hình {figure_num}." if figure_num is not None else "Hình:"
-        clean_cap = re.sub(r"^(Hình|Figure)\s*\d*[:.]?\s*", "", caption_text, flags=re.IGNORECASE)
-        add_caption(doc, preset, prefix, clean_cap, above_object=False)
-
-
-def add_cover_page(doc: docx.Document, preset: ReportPreset, meta: Dict[str, str]) -> None:
-    """Tạo trang bìa báo cáo phù hợp với từng preset (classic_border / modern_band / admin_header)."""
-    sec0 = doc.sections[0]
-    configure_page_setup(sec0, preset)
-
-    if preset.cover_style == "admin_header":
-        _build_admin_header_block(doc, preset, meta)
-        return
-
-    if preset.cover_style == "classic_border":
-        set_section_page_border(sec0, color_hex=preset.colors.primary, val="double", sz="12", space="24")
-        _build_classic_cover(doc, preset, meta)
-    else:
-        clear_section_page_border(sec0)
-        _build_modern_cover(doc, preset, meta)
-
-    # Tạo section mới cho phần nội dung để tách biệt viền bìa và Header/Footer
-    sec1 = doc.add_section()
-    configure_page_setup(sec1, preset)
-    clear_section_page_border(sec1)
-    set_section_page_number_start(sec1, start=1)
-
-
-def _build_classic_cover(doc: docx.Document, preset: ReportPreset, meta: Dict[str, str]) -> None:
-    org = meta.get("organization", "").strip()
-    dept = meta.get("department", "").strip()
-    report_type = meta.get("report_type", "BÁO CÁO KỸ THUẬT").strip().upper()
-    title = meta.get("title", "TIÊU ĐỀ BÁO CÁO").strip().upper()
-    subtitle = meta.get("subtitle", "").strip()
-
-    if org:
-        p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_before = Pt(18)
-        p.paragraph_format.space_after = Pt(2)
-        p.paragraph_format.first_line_indent = Cm(0)
-        r = p.add_run(org.upper())
-        set_run_font(r, preset.font_heading, 13.5, bold=True, color_hex=preset.colors.primary)
-
-    if dept:
-        p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_before = Pt(0)
-        p.paragraph_format.space_after = Pt(6)
-        p.paragraph_format.first_line_indent = Cm(0)
-        r = p.add_run(dept.upper())
-        set_run_font(r, preset.font_heading, 12.5, bold=True, color_hex=preset.colors.secondary)
-
-    # Đường kẻ ngang trang trí
-    p_sep = doc.add_paragraph()
-    p_sep.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sep.paragraph_format.space_before = Pt(2)
-    p_sep.paragraph_format.space_after = Pt(48)
-    r_sep = p_sep.add_run("————— ❖ —————")
-    set_run_font(r_sep, preset.font_body, 11, color_hex=preset.colors.secondary)
-
-    # Loại báo cáo
-    p_type = doc.add_paragraph()
-    p_type.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_type.paragraph_format.space_before = Pt(16)
-    p_type.paragraph_format.space_after = Pt(14)
-    r_type = p_type.add_run(report_type)
-    set_run_font(r_type, preset.font_heading, 16, bold=True, color_hex=preset.colors.secondary)
-
-    # Tiêu đề chính trong hộp khung nhẹ
-    tbl_title = doc.add_table(rows=1, cols=1)
-    set_table_fixed_widths(tbl_title, [preset.printable_width_cm - 1.0])
-    set_table_borders(tbl_title, color_hex=preset.colors.primary, sz="8", val="single", inside_v=False)
-    c_title = tbl_title.cell(0, 0)
-    set_cell_background(c_title, preset.colors.table_header_bg)
-    set_cell_margins(c_title, top=220, bottom=220, left=200, right=200)
-    p_t = c_title.paragraphs[0]
-    p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_t.paragraph_format.space_before = Pt(0)
-    p_t.paragraph_format.space_after = Pt(6 if subtitle else 0)
-    p_t.paragraph_format.line_spacing = 1.25
-    r_t = p_t.add_run(title)
-    set_run_font(r_t, preset.font_heading, 18, bold=True, color_hex=preset.colors.primary)
-
-    if subtitle:
-        p_sub = c_title.add_paragraph()
-        p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_sub.paragraph_format.space_before = Pt(2)
-        p_sub.paragraph_format.space_after = Pt(0)
-        p_sub.paragraph_format.line_spacing = 1.25
-        r_sub = p_sub.add_run(subtitle)
-        set_run_font(r_sub, preset.font_body, 13, italic=True, color_hex=preset.colors.text)
-
-    # Khoảng trống đẩy bảng thông tin xuống dưới
-    p_gap = doc.add_paragraph()
-    p_gap.paragraph_format.space_before = Pt(54)
-    p_gap.paragraph_format.space_after = Pt(0)
-
-    # Bảng thông tin metadata không viền
-    info_rows: List[Tuple[str, str]] = []
-    field_map = [
-        ("report_code", "Mã tài liệu"),
-        ("course", "Học phần / Dự án"),
-        ("instructor", "Giảng viên hướng dẫn"),
-        ("author", "Người thực hiện"),
-        ("reviewer", "Người kiểm tra / Phê duyệt"),
-        ("version", "Phiên bản"),
-    ]
-    for key, label in field_map:
-        val = meta.get(key, "").strip()
-        if val:
-            info_rows.append((label, val))
-
-    if info_rows:
-        info_total = min(14.0, preset.printable_width_cm - 1.0)
-        col0_w = round(info_total * 0.37, 2)
-        col1_w = round(info_total - col0_w, 2)
-        tbl_info = doc.add_table(rows=len(info_rows), cols=2)
-        set_table_fixed_widths(tbl_info, [col0_w, col1_w])
-        set_table_borders(tbl_info, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
-        for idx, (lbl, val) in enumerate(info_rows):
-            row = tbl_info.rows[idx]
-            set_row_cant_split(row, True)
-            c0, c1 = row.cells[0], row.cells[1]
-            set_cell_margins(c0, top=60, bottom=60, left=80, right=80)
-            set_cell_margins(c1, top=60, bottom=60, left=80, right=80)
-            p0 = c0.paragraphs[0]
-            p0.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            p0.paragraph_format.space_after = Pt(0)
-            r0 = p0.add_run(f"{lbl}:")
-            set_run_font(r0, preset.font_body, 12.5, bold=True, color_hex=preset.colors.secondary)
-
-            p1 = c1.paragraphs[0]
-            p1.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            p1.paragraph_format.space_after = Pt(0)
-            r1 = p1.add_run(val)
-            set_run_font(r1, preset.font_body, 12.5, bold=False, color_hex=preset.colors.text)
-
-    # Địa danh & Ngày tháng ở cuối bìa
-    location = meta.get("location", "").strip()
-    date_str = meta.get("date", "").strip()
-    footer_line = ", ".join(x for x in (location, date_str) if x)
-    if footer_line:
-        p_loc = doc.add_paragraph()
-        p_loc.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_loc.paragraph_format.space_before = Pt(54)
-        p_loc.paragraph_format.space_after = Pt(0)
-        r_loc = p_loc.add_run(footer_line)
-        set_run_font(r_loc, preset.font_body, 12.5, bold=True, italic=True, color_hex=preset.colors.primary)
-
-
-def _build_modern_cover(doc: docx.Document, preset: ReportPreset, meta: Dict[str, str]) -> None:
-    org = meta.get("organization", "").strip()
-    dept = meta.get("department", "").strip()
-    report_type = meta.get("report_type", "TECHNICAL REPORT").strip().upper()
-    title = meta.get("title", "Report Title").strip()
-    subtitle = meta.get("subtitle", "").strip()
-
-    # Thanh nhấn màu phía trên cùng
-    tbl_bar = doc.add_table(rows=1, cols=1)
-    set_table_fixed_widths(tbl_bar, [preset.printable_width_cm])
-    set_table_borders(tbl_bar, color_hex=preset.colors.primary, sz="0", val="none", inside_v=False)
-    bar_cell = tbl_bar.cell(0, 0)
-    set_cell_background(bar_cell, preset.colors.primary)
-    set_cell_margins(bar_cell, top=140, bottom=140, left=180, right=180)
-    p_bar = bar_cell.paragraphs[0]
-    p_bar.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    p_bar.paragraph_format.space_after = Pt(0)
-    top_text = "  |  ".join(x for x in (org, dept) if x) or report_type
-    r_bar = p_bar.add_run(top_text.upper())
-    set_run_font(r_bar, preset.font_heading, 10.5, bold=True, color_hex="FFFFFF")
-
-    p_type = doc.add_paragraph()
-    p_type.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    p_type.paragraph_format.space_before = Pt(56)
-    p_type.paragraph_format.space_after = Pt(8)
-    r_type = p_type.add_run(report_type)
-    set_run_font(r_type, preset.font_heading, 11, bold=True, color_hex=preset.colors.tertiary)
-
-    p_title = doc.add_paragraph()
-    p_title.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    p_title.paragraph_format.space_before = Pt(0)
-    p_title.paragraph_format.space_after = Pt(12)
-    p_title.paragraph_format.line_spacing = 1.15
-    r_title = p_title.add_run(title)
-    set_run_font(r_title, preset.font_heading, 26, bold=True, color_hex=preset.colors.primary)
-
-    if subtitle:
-        p_sub = doc.add_paragraph()
-        p_sub.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p_sub.paragraph_format.space_before = Pt(0)
-        p_sub.paragraph_format.space_after = Pt(18)
-        p_sub.paragraph_format.line_spacing = 1.3
-        r_sub = p_sub.add_run(subtitle)
-        set_run_font(r_sub, preset.font_body, 13, color_hex=preset.colors.muted)
-
-    # Đường vạch accent
-    p_rule = doc.add_paragraph()
-    p_rule.paragraph_format.space_before = Pt(4)
-    p_rule.paragraph_format.space_after = Pt(80)
-    set_paragraph_bottom_border(p_rule, preset.colors.tertiary, sz="18", space="4")
-
-    # Bảng metadata gọn nhẹ
-    info_rows = []
-    for key, label in [
-        ("report_code", "Document ID"),
-        ("author", "Author"),
-        ("reviewer", "Reviewed By"),
-        ("version", "Version"),
-        ("date", "Date"),
-        ("location", "Location"),
-    ]:
-        val = meta.get(key, "").strip()
-        if val:
-            info_rows.append((label, val))
-
-    if info_rows:
-        tbl_meta = doc.add_table(rows=len(info_rows), cols=2)
-        set_table_fixed_widths(tbl_meta, [4.2, preset.printable_width_cm - 4.2])
-        tblPr = tbl_meta._tbl.tblPr
-        borders = parse_xml(
-            f'<w:tblBorders {nsdecls("w")}>'
-            f'<w:top w:val="single" w:sz="6" w:space="0" w:color="{preset.colors.border}"/>'
-            f'<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-            f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="{preset.colors.border}"/>'
-            f'<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-            f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="{preset.colors.code_bg}"/>'
-            f'<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-            f'</w:tblBorders>'
-        )
-        set_xml_child_ordered(tblPr, borders, "tblBorders", TBLPR_ORDER)
-
-        for idx, (lbl, val) in enumerate(info_rows):
-            row = tbl_meta.rows[idx]
-            set_row_cant_split(row, True)
-            c0, c1 = row.cells[0], row.cells[1]
-            set_cell_margins(c0, top=80, bottom=80, left=80, right=80)
-            set_cell_margins(c1, top=80, bottom=80, left=80, right=80)
-            p0 = c0.paragraphs[0]
-            p0.paragraph_format.space_after = Pt(0)
-            r0 = p0.add_run(lbl.upper())
-            set_run_font(r0, preset.font_body, 9.5, bold=True, color_hex=preset.colors.muted)
-
-            p1 = c1.paragraphs[0]
-            p1.paragraph_format.space_after = Pt(0)
-            r1 = p1.add_run(val)
-            set_run_font(r1, preset.font_body, 11, bold=False, color_hex=preset.colors.text)
-
-
-def _build_admin_header_block(doc: docx.Document, preset: ReportPreset, meta: Dict[str, str]) -> None:
-    """Khối tiêu đề hành chính chuẩn Nghị định 30/2020/NĐ-CP (không tách trang bìa)."""
-    org = meta.get("organization", "CƠ QUAN CHỦ QUẢN").strip().upper()
-    dept = meta.get("department", "ĐƠN VỊ BAN HÀNH").strip().upper()
-    report_code = meta.get("report_code", "Số: .../BC-...").strip()
-    location = meta.get("location", "Hà Nội").strip()
-    date_str = meta.get("date", "ngày ... tháng ... năm ...").strip()
-    title = meta.get("title", "BÁO CÁO").strip().upper()
-    subtitle = meta.get("subtitle", "").strip()
-
-    tbl = doc.add_table(rows=1, cols=2)
-    left_w = round(preset.printable_width_cm * 0.41, 2)
-    right_w = round(preset.printable_width_cm - left_w, 2)
-    set_table_fixed_widths(tbl, [left_w, right_w])
-    set_table_borders(tbl, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
-    c0, c1 = tbl.cell(0, 0), tbl.cell(0, 1)
-    set_cell_margins(c0, top=20, bottom=40, left=20, right=60)
-    set_cell_margins(c1, top=20, bottom=40, left=60, right=20)
-
-    p0 = c0.paragraphs[0]
-    p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p0.paragraph_format.space_after = Pt(1)
-    set_run_font(p0.add_run(org), preset.font_body, 12, bold=False, color_hex=preset.colors.text)
-
-    p0b = c0.add_paragraph()
-    p0b.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p0b.paragraph_format.space_after = Pt(2)
-    set_run_font(p0b.add_run(dept), preset.font_body, 12, bold=True, color_hex=preset.colors.text)
-
-    p0c = c0.add_paragraph()
-    p0c.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p0c.paragraph_format.space_after = Pt(4)
-    set_run_font(p0c.add_run("—————"), preset.font_body, 10, color_hex=preset.colors.text)
-
-    p0d = c0.add_paragraph()
-    p0d.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p0d.paragraph_format.space_after = Pt(0)
-    set_run_font(p0d.add_run(report_code), preset.font_body, 12.5, color_hex=preset.colors.text)
-
-    p1 = c1.paragraphs[0]
-    p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p1.paragraph_format.space_after = Pt(1)
-    set_run_font(p1.add_run("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"), preset.font_body, 12, bold=True, color_hex=preset.colors.text)
-
-    p1b = c1.add_paragraph()
-    p1b.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p1b.paragraph_format.space_after = Pt(2)
-    set_run_font(p1b.add_run("Độc lập - Tự do - Hạnh phúc"), preset.font_body, 13, bold=True, color_hex=preset.colors.text)
-
-    p1c = c1.add_paragraph()
-    p1c.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p1c.paragraph_format.space_after = Pt(4)
-    set_run_font(p1c.add_run("———————————"), preset.font_body, 10, color_hex=preset.colors.text)
-
-    p1d = c1.add_paragraph()
-    p1d.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p1d.paragraph_format.space_after = Pt(0)
-    loc_date = f"{location}, {date_str}" if location else date_str
-    set_run_font(p1d.add_run(loc_date), preset.font_body, 13, italic=True, color_hex=preset.colors.text)
-
-    p_title = doc.add_paragraph()
-    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.space_before = Pt(14)
-    p_title.paragraph_format.space_after = Pt(4 if subtitle else 12)
-    set_run_font(p_title.add_run(title), preset.font_heading, 14, bold=True, color_hex=preset.colors.primary)
-
-    if subtitle:
-        p_sub = doc.add_paragraph()
-        p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_sub.paragraph_format.space_before = Pt(0)
-        p_sub.paragraph_format.space_after = Pt(12)
-        set_run_font(p_sub.add_run(subtitle), preset.font_body, 13.5, bold=True, color_hex=preset.colors.text)
-
-
-def add_signature_block(doc: docx.Document, preset: ReportPreset,
-                        left_title: str, left_name: str,
-                        right_title: str, right_name: str) -> None:
-    """Chèn bảng chữ ký nghiệm thu / ban hành 2 cột không viền ở cuối báo cáo."""
-    tbl = doc.add_table(rows=1, cols=2)
-    half = round(preset.printable_width_cm / 2.0, 2)
-    set_table_fixed_widths(tbl, [half, round(preset.printable_width_cm - half, 2)])
-    set_table_borders(tbl, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
-    set_row_cant_split(tbl.rows[0], True)
-
-    for cell, role, person in ((tbl.cell(0, 0), left_title, left_name), (tbl.cell(0, 1), right_title, right_name)):
-        set_cell_margins(cell, top=140, bottom=80, left=60, right=60)
-        p = cell.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_after = Pt(2)
-        set_run_font(p.add_run(role.upper()), preset.font_body, preset.body_size_pt - 1, bold=True, color_hex=preset.colors.text)
-
-        p_note = cell.add_paragraph()
-        p_note.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p_note.paragraph_format.space_after = Pt(42)
-        set_run_font(p_note.add_run("(Ký và ghi rõ họ tên)"), preset.font_body, 10.5, italic=True, color_hex=preset.colors.muted)
-
-        if person:
-            p_name = cell.add_paragraph()
-            p_name.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p_name.paragraph_format.space_after = Pt(0)
-            set_run_font(p_name.add_run(person), preset.font_body, preset.body_size_pt - 0.5, bold=True, color_hex=preset.colors.text)

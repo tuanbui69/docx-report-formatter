@@ -1,7 +1,7 @@
 [project]
 name = "docx-report-formatter"
-version = "0.1.0"
-description = "Skill và bộ công cụ Python chuẩn hóa, tạo mới báo cáo Word (.docx) chuyên nghiệp và xuất PDF kiểm chứng."
+version = "0.2.0"
+description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) dùng chung cho AI Agent và AI bản web."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -12,7 +12,6 @@ dependencies = [
 
 [project.optional-dependencies]
 verify = [
-    "pillow>=10.0.0",
     "pypdf>=4.0.0",
 ]
 

@@ -1,52 +1,42 @@
-# Quy Chuẩn Kỹ Thuật Trình Bày Báo Cáo Word (.docx)
+# Quy Chuẩn Kỹ Thuật Định Dạng Báo Cáo Word (.docx)
 
-Tài liệu tham chiếu chi tiết cho 3 preset tích hợp trong `report_presets.py`.
-
----
-
-## 1. So Sánh 3 Preset Chuẩn
-
-| Thuộc tính | `vn-standard` (Mặc định) | `modern` | `vn-admin` |
-| :--- | :--- | :--- | :--- |
-| **Khổ giấy** | A4 Portrait (`21.0 x 29.7 cm`) | A4 Portrait (`21.0 x 29.7 cm`) | A4 Portrait (`21.0 x 29.7 cm`) |
-| **Lề (Top / Bottom / Left / Right)** | `2.0 / 2.0 / 3.0 / 2.0 cm` | `2.2 / 2.2 / 2.2 / 2.2 cm` | `2.0 / 2.0 / 3.0 / 2.0 cm` |
-| **Bề rộng in khả dụng** | `16.0 cm` (`9071 dxa`) | `16.6 cm` (`9411 dxa`) | `16.0 cm` (`9071 dxa`) |
-| **Phông chữ chính** | `Times New Roman` | `Calibri` | `Times New Roman` |
-| **Phông chữ mã nguồn** | `Consolas` | `Consolas` | `Consolas` |
-| **Cỡ chữ nội dung** | `13.0 pt` | `11.0 pt` | `13.5 pt` |
-| **Giãn dòng (Line Spacing)** | `1.3` | `1.25` | `1.3` |
-| **Căn lề văn xuôi** | `JUSTIFY` (Căn đều 2 bên) | `LEFT` (Căn trái) | `JUSTIFY` (Thụt đầu dòng `1.0 cm`) |
-| **Heading 1** | `15 pt`, Bold, IN HOA, `#002060`, kẻ dưới | `16 pt`, Bold, `#0F4C81`, kẻ dưới | `14 pt`, Bold, IN HOA, `#002060` |
-| **Heading 2** | `13.5 pt`, Bold, `#1F497D` | `13 pt`, Bold, `#1E3A5F` | `13.5 pt`, Bold, `#1F497D` |
-| **Heading 3** | `13 pt`, Bold Italic, `#2E5A88` | `11.5 pt`, Bold, `#0D9488` | `13.5 pt`, Bold Italic, `#2E5A88` |
-| **Bảng - Header** | Nền `#E8EEF5`, chữ `#002060` Bold | Nền `#0F4C81`, chữ `#FFFFFF` Bold | Nền `#E8EEF5`, chữ `#002060` Bold |
-| **Kiểu mở đầu** | Trang bìa viền kép + Section riêng | Trang bìa dải màu trên + Section riêng | Bảng Quốc hiệu & Tiêu ngữ (NĐ 30) |
+Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `report_presets.py` và các cờ tùy biến trên `format_docx.py`.
 
 ---
 
-## 2. Cấu Trúc Phân Section (Trang Bìa & Nội Dung)
+## 1. Thông Số Preset Chuẩn `vn-standard`
 
-Với `vn-standard` và `modern` khi có trang bìa (`cover: true`):
-- **Section 0 (Trang bìa):**
-  - Với `vn-standard`: bật khung viền trang kép `<w:pgBorders w:val="double" w:sz="12" w:space="24" w:color="002060"/>`.
-  - Không có Header/Footer.
-- **Section 1 (Mục lục + Nội dung báo cáo):**
-  - Xóa hoàn toàn `pgBorders` để nội dung không bị dính viền trang bìa.
-  - `header.is_linked_to_previous = False` và `footer.is_linked_to_previous = False`.
-  - Bắt đầu đánh số trang lại từ `1` (`<w:pgNumType w:start="1"/>`).
-  - Header hiển thị tên báo cáo rút gọn bên trái + mã tài liệu bên phải, có đường kẻ mảnh `#A6B1C2`/`#CBD5E1`.
-  - Footer hiển thị tên đơn vị bên trái + `Trang {PAGE} / {NUMPAGES}` (hoặc `Page {PAGE} / {NUMPAGES}`) căn phải.
+| Thuộc tính | Giá trị quy chuẩn (`vn-standard`) |
+| :--- | :--- |
+| **Khổ giấy** | A4 (`21.0 x 29.7 cm`, tự động bảo toàn trang Ngang `29.7 x 21.0 cm`) |
+| **Lề (Top / Bottom / Left / Right)** | `2.0 / 2.0 / 3.0 / 2.0 cm` |
+| **Bề rộng in khả dụng** | Dọc `16.0 cm` (`9071 dxa`) · Ngang `24.7 cm` |
+| **Phông chữ chính & tiêu đề** | `Times New Roman` (đồng bộ 4 vùng Unicode, xóa theme font ẩn) |
+| **Phông chữ mã nguồn** | `Consolas` |
+| **Cỡ chữ nội dung** | `13.0 pt`, màu chữ `#1F1F1F` |
+| **Giãn dòng & khoảng cách đoạn** | Giãn dòng `1.3`, cách trước `0.0 pt`, cách sau `6.0 pt` |
+| **Căn lề văn xuôi** | `JUSTIFY` (Căn đều 2 bên), thụt đầu dòng `0.0 cm` |
+| **Heading 1** | `15.0 pt`, Bold, IN HOA, `#002060`, kẻ dưới (`#1F497D`), cách `14/6 pt` |
+| **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` |
+| **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` |
+| **Bảng dữ liệu** | `11.5 pt`, Header nền `#E8EEF5`, chữ `#002060` Bold, xen kẽ `#F8FAFC`, viền `#A6B1C2` |
+| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, `Trang X / Y` |
 
 ---
 
-## 3. Quy Tắc Bảng Biểu & Hình Ảnh
+## 2. Quy Tắc Bảo Toàn Cấu Trúc Tài Liệu Có Sẵn
 
-1. **Bảng dữ liệu:**
-   - Bật `w:tblLayout w:type="fixed"`, `w:tblW` đúng bằng bề rộng in khả dụng (`16.0 cm` hoặc `16.6 cm`).
-   - Hàng tiêu đề (`r_idx == 0`) bật `w:tblHeader` để lặp lại khi bảng kéo sang trang sau.
-   - Tất cả hàng bật `w:cantSplit` để tránh cắt ngang văn bản trong một ô.
-   - Cột `STT` / `#` tự động căn giữa; ô dữ liệu chỉ chứa số tự động căn phải; tiêu đề cột căn giữa.
-2. **Hình ảnh & Chú thích:**
-   - Tự co giãn theo bề rộng vùng in nếu ảnh lớn hơn `printable_width_cm`, giữ nguyên tỷ lệ khung hình (`aspect ratio`).
-   - Ảnh căn giữa, bật `keep_with_next = True` để dính liền với dòng `Hình X. ...` ngay phía dưới.
-   - Chú thích bảng (`Bảng X. ...`) đặt ngay phía trên bảng và bật `keep_with_next = True`.
+1. **Tự tạo Style thiếu & giữ liên kết Mục lục:**
+   - Nếu tài liệu gốc (từ Google Docs, WPS, LibreOffice hoặc chuyển đổi PDF) chưa có Style `Heading 1`, `Heading 2`, `Heading 3`, bộ định dạng tự khởi tạo Style kèm `<w:outlineLvl>` để Word nhận diện đúng trong Navigation Pane và Mục lục.
+2. **Bảo vệ trang bìa & `Title`/`Subtitle`:**
+   - Các đoạn dùng style `Title`/`Subtitle` hoặc nằm trong section trang bìa đầu tài liệu không bị ép thành `Heading 1/2` và giữ nguyên cỡ chữ lớn, căn giữa.
+   - Bật `different_first_page_header_footer` khi section đầu là trang bìa để Header/Footer không đè lên trang bìa.
+3. **Bảo toàn trang Ngang (Landscape) & Danh sách (`numPr`):**
+   - Section đặt khổ Ngang được giữ nguyên hướng Ngang (`29.7 x 21.0 cm`) và tính bề rộng vùng in riêng cho bảng/ảnh thuộc section đó.
+   - Đoạn danh sách đánh số hoặc bullet (`w:numPr`) không bị gán đè `first_line_indent`.
+4. **Bảng biểu & Hình ảnh:**
+   - Bảng dữ liệu đặt `w:tblLayout="fixed"`, `w:tblW` khớp vùng in section, lặp hàng tiêu đề `w:tblHeader`, chống cắt hàng `w:cantSplit`; bảng dàn trang không viền (Quốc hiệu, Chữ ký) và hộp 1x1 được giữ nguyên.
+   - Ảnh tràn lề tự thu nhỏ giữ đúng tỷ lệ, căn giữa; chú thích `Bảng X.` phía trên bảng bật `keep_with_next`.
+5. **Tùy biến linh hoạt qua CLI:**
+   - Khi áp dụng `--size`, các cỡ chữ `Heading 1–3`, bảng và chú thích được dịch chuyển tương ứng để bảo toàn phân cấp thị giác.
+   - Hỗ trợ ghi đè `--font`, `--margins`, `--line-spacing`, `--align`, `--indent`, `--no-h1-uppercase`, `--no-h1-border`, `--keep-hf`, `--no-header`, `--no-footer`.

@@ -1,26 +1,23 @@
 """
 report_presets.py
 =================
-Định nghĩa các bộ quy chuẩn (presets) định dạng báo cáo Microsoft Word (.docx).
+Định nghĩa bộ quy chuẩn duy nhất (vn-standard) định dạng báo cáo Microsoft Word (.docx)
+và bộ hàm áp dụng tùy biến linh hoạt (font, cỡ chữ, lề, giãn dòng, căn lề).
 
-Hỗ trợ 3 preset chính:
+Quy chuẩn mặc định:
 - vn-standard : Chuẩn báo cáo kỹ thuật / đồ án / chuyên đề tại Việt Nam
                 (A4, lề 2-2-3-2 cm, Times New Roman 13pt, bảng màu Navy #002060).
-- modern      : Chuẩn báo cáo kỹ thuật / doanh nghiệp hiện đại
-                (A4, lề 2.2 cm đều, Calibri/Segoe UI 11pt, bảng màu Slate & Classic Blue).
-- vn-admin    : Chuẩn văn bản hành chính theo Nghị định 30/2020/NĐ-CP
-                (A4, lề 2-2-3-2 cm, Times New Roman 13-14pt, Quốc hiệu & Tiêu ngữ).
 """
 
-from dataclasses import dataclass, field
-from typing import Dict
+from dataclasses import dataclass, field, replace
+from typing import Dict, Optional, Tuple
 
 
 @dataclass(frozen=True)
 class ColorPalette:
-    """Bảng màu dùng cho tiêu đề, nội dung, bảng biểu và callout."""
+    """Bảng màu dùng cho tiêu đề, nội dung và bảng biểu."""
 
-    primary: str      # Màu chủ đạo (tiêu đề chính, accent cover)
+    primary: str      # Màu chủ đạo (tiêu đề chính)
     secondary: str    # Màu phụ (Heading 2, đường kẻ)
     tertiary: str     # Màu Heading 3
     text: str         # Màu chữ nội dung chính
@@ -41,7 +38,7 @@ class ColorPalette:
 
 @dataclass(frozen=True)
 class ReportPreset:
-    """Thông số định dạng toàn diện cho một loại báo cáo."""
+    """Thông số định dạng toàn diện cho một loại tài liệu."""
 
     name: str
     display_name: str
@@ -94,17 +91,22 @@ class ReportPreset:
     caption_size_pt: float = 11.5
     caption_italic: bool = True
 
-    # Header / Footer / Cover
+    # Header / Footer
     hf_size_pt: float = 10.0
-    cover_style: str = "classic_border"  # "classic_border" | "modern_band" | "admin_header"
+    cover_style: str = "classic_border"
     page_number_label: str = "Trang"
 
     colors: ColorPalette = field(default_factory=lambda: VN_COLORS)
 
     @property
     def printable_width_cm(self) -> float:
-        """Bề rộng vùng in khả dụng (cm)."""
-        return round(self.page_width_cm - self.margin_left_cm - self.margin_right_cm, 2)
+        """Bề rộng vùng in khả dụng cho trang Dọc (cm)."""
+        return self.printable_width_for_section(is_landscape=False)
+
+    def printable_width_for_section(self, is_landscape: bool = False) -> float:
+        """Bề rộng vùng in khả dụng (cm) theo hướng trang của từng section."""
+        page_w = self.page_height_cm if is_landscape else self.page_width_cm
+        return round(max(4.0, page_w - self.margin_left_cm - self.margin_right_cm), 2)
 
 
 VN_COLORS = ColorPalette(
@@ -127,31 +129,10 @@ VN_COLORS = ColorPalette(
     callout_tip_border="15803D",
 )
 
-MODERN_COLORS = ColorPalette(
-    primary="0F4C81",       # Classic Blue
-    secondary="1E3A5F",     # Deep Slate Blue
-    tertiary="0D9488",      # Teal Accent
-    text="2D3748",          # Slate Dark
-    muted="64748B",         # Slate Muted
-    border="CBD5E1",        # Cool Gray Border
-    table_header_bg="0F4C81",
-    table_header_fg="FFFFFF",
-    table_stripe_bg="F8FAFC",
-    code_bg="F1F5F9",
-    code_border="CBD5E1",
-    callout_note_bg="F0F9FF",
-    callout_note_border="0284C7",
-    callout_warn_bg="FEF3C7",
-    callout_warn_border="D97706",
-    callout_tip_bg="ECFDF5",
-    callout_tip_border="059669",
-)
-
-
 PRESETS: Dict[str, ReportPreset] = {
     "vn-standard": ReportPreset(
         name="vn-standard",
-        display_name="Chuẩn Việt Nam (Nghị định 30 & Học thuật/Kỹ thuật)",
+        display_name="Chuẩn Việt Nam (Báo cáo kỹ thuật / Đồ án / Học thuật)",
         page_width_cm=21.0,
         page_height_cm=29.7,
         margin_top_cm=2.0,
@@ -178,87 +159,119 @@ PRESETS: Dict[str, ReportPreset] = {
         page_number_label="Trang",
         colors=VN_COLORS,
     ),
-    "modern": ReportPreset(
-        name="modern",
-        display_name="Hiện đại / Doanh nghiệp (Modern Technical & Business)",
-        page_width_cm=21.0,
-        page_height_cm=29.7,
-        margin_top_cm=2.2,
-        margin_bottom_cm=2.2,
-        margin_left_cm=2.2,
-        margin_right_cm=2.2,
-        font_body="Calibri",
-        font_heading="Calibri",
-        font_mono="Consolas",
-        body_size_pt=11.0,
-        line_spacing=1.25,
-        space_before_pt=0.0,
-        space_after_pt=6.0,
-        body_align="left",
-        h1_size_pt=16.0,
-        h1_bold=True,
-        h1_uppercase=False,
-        h1_bottom_border=True,
-        h1_space_before_pt=16.0,
-        h1_space_after_pt=6.0,
-        h2_size_pt=13.0,
-        h2_space_before_pt=12.0,
-        h2_space_after_pt=4.0,
-        h3_size_pt=11.5,
-        h3_italic=False,
-        table_font_size_pt=10.0,
-        caption_size_pt=10.0,
-        hf_size_pt=9.0,
-        cover_style="modern_band",
-        page_number_label="Page",
-        colors=MODERN_COLORS,
-    ),
-    "vn-admin": ReportPreset(
-        name="vn-admin",
-        display_name="Hành chính Việt Nam (Nghị định 30/2020/NĐ-CP)",
-        page_width_cm=21.0,
-        page_height_cm=29.7,
-        margin_top_cm=2.0,
-        margin_bottom_cm=2.0,
-        margin_left_cm=3.0,
-        margin_right_cm=2.0,
-        font_body="Times New Roman",
-        font_heading="Times New Roman",
-        font_mono="Consolas",
-        body_size_pt=13.5,
-        line_spacing=1.3,
-        space_before_pt=0.0,
-        space_after_pt=6.0,
-        body_align="justify",
-        first_line_indent_cm=1.0,
-        h1_size_pt=14.0,
-        h1_bold=True,
-        h1_uppercase=True,
-        h1_bottom_border=False,
-        h2_size_pt=13.5,
-        h3_size_pt=13.5,
-        table_font_size_pt=12.0,
-        caption_size_pt=12.0,
-        cover_style="admin_header",
-        page_number_label="Trang",
-        colors=VN_COLORS,
-    ),
 }
 
 
-def get_preset(name: str) -> ReportPreset:
-    """Lấy preset theo tên, hỗ trợ tên alias ngắn gọn."""
+def get_preset(name: str = "vn-standard") -> ReportPreset:
+    """Lấy preset chuẩn duy nhất (vn-standard), hỗ trợ các alias ngắn gọn."""
     aliases = {
         "vn": "vn-standard",
         "standard": "vn-standard",
         "academic": "vn-standard",
-        "nd30": "vn-admin",
-        "admin": "vn-admin",
-        "business": "modern",
-        "enterprise": "modern",
+        "thesis": "vn-standard",
+        "report": "vn-standard",
+        "default": "vn-standard",
     }
     key = aliases.get(name.strip().lower(), name.strip().lower())
     if key not in PRESETS:
         available = ", ".join(PRESETS.keys())
-        raise ValueError(f"Preset không hợp lệ: '{name}'. Các preset hỗ trợ: {available}")
+        raise ValueError(f"Preset không hợp lệ: '{name}'. Skill hiện chỉ hỗ trợ preset: {available}")
     return PRESETS[key]
+
+
+def parse_margins(margins_str: str) -> Tuple[float, float, float, float]:
+    """
+    Phân tích chuỗi lề trang (cm):
+    - 1 giá trị: '2.0' -> (2.0, 2.0, 2.0, 2.0)
+    - 4 giá trị theo thứ tự Top,Bottom,Left,Right: '2.0,2.0,3.0,2.0'
+    """
+    raw = [part.strip() for part in margins_str.replace(";", ",").split(",") if part.strip()]
+    if len(raw) == 1:
+        vals = [float(raw[0])] * 4
+    elif len(raw) == 4:
+        vals = [float(x) for x in raw]
+    else:
+        raise ValueError(
+            f"Chuỗi lề không hợp lệ '{margins_str}'. Dùng '2.0' hoặc 'Top,Bottom,Left,Right' (VD '2,2,3,2')."
+        )
+
+    for v in vals:
+        if v < 0.3 or v > 8.0:
+            raise ValueError(f"Giá trị lề {v} cm nằm ngoài khoảng hợp lý (0.3 - 8.0 cm).")
+    return (vals[0], vals[1], vals[2], vals[3])
+
+
+def apply_preset_overrides(
+    preset: ReportPreset,
+    font: Optional[str] = None,
+    font_body: Optional[str] = None,
+    font_heading: Optional[str] = None,
+    font_mono: Optional[str] = None,
+    size: Optional[float] = None,
+    line_spacing: Optional[float] = None,
+    space_after: Optional[float] = None,
+    margins: Optional[Tuple[float, float, float, float]] = None,
+    align: Optional[str] = None,
+    indent: Optional[float] = None,
+    h1_uppercase: Optional[bool] = None,
+    h1_border: Optional[bool] = None,
+) -> ReportPreset:
+    """Tạo bản sao ReportPreset với các tùy chỉnh người dùng ghi đè lên preset gốc."""
+    updates: Dict[str, object] = {}
+
+    if font:
+        updates["font_body"] = font.strip()
+        updates["font_heading"] = font.strip()
+    if font_body:
+        updates["font_body"] = font_body.strip()
+    if font_heading:
+        updates["font_heading"] = font_heading.strip()
+    if font_mono:
+        updates["font_mono"] = font_mono.strip()
+
+    if size is not None:
+        if size < 7.0 or size > 36.0:
+            raise ValueError(f"Cỡ chữ không hợp lệ: {size} pt (phải từ 7 đến 36 pt).")
+        delta = size - preset.body_size_pt
+        updates["body_size_pt"] = size
+        updates["h1_size_pt"] = round(max(size + 1.0, preset.h1_size_pt + delta), 1)
+        updates["h2_size_pt"] = round(max(size + 0.5, preset.h2_size_pt + delta), 1)
+        updates["h3_size_pt"] = round(max(size, preset.h3_size_pt + delta), 1)
+        updates["table_font_size_pt"] = round(max(8.0, min(size, preset.table_font_size_pt + delta)), 1)
+        updates["caption_size_pt"] = round(max(8.0, min(size, preset.caption_size_pt + delta)), 1)
+
+    if line_spacing is not None:
+        if line_spacing < 0.8 or line_spacing > 3.0:
+            raise ValueError(f"Giãn dòng không hợp lệ: {line_spacing} (phải từ 0.8 đến 3.0).")
+        updates["line_spacing"] = line_spacing
+
+    if space_after is not None:
+        if space_after < 0.0 or space_after > 48.0:
+            raise ValueError(f"Khoảng cách sau đoạn không hợp lệ: {space_after} pt.")
+        updates["space_after_pt"] = space_after
+
+    if margins is not None:
+        top, bottom, left, right = margins
+        updates["margin_top_cm"] = top
+        updates["margin_bottom_cm"] = bottom
+        updates["margin_left_cm"] = left
+        updates["margin_right_cm"] = right
+
+    if align is not None:
+        norm_align = align.strip().lower()
+        if norm_align not in ("justify", "left"):
+            raise ValueError(f"Kiểu căn lề không hợp lệ: '{align}'. Chỉ hỗ trợ 'justify' hoặc 'left'.")
+        updates["body_align"] = norm_align
+
+    if indent is not None:
+        if indent < 0.0 or indent > 5.0:
+            raise ValueError(f"Thụt đầu dòng không hợp lệ: {indent} cm.")
+        updates["first_line_indent_cm"] = indent
+
+    if h1_uppercase is not None:
+        updates["h1_uppercase"] = h1_uppercase
+
+    if h1_border is not None:
+        updates["h1_bottom_border"] = h1_border
+
+    return replace(preset, **updates) if updates else preset
