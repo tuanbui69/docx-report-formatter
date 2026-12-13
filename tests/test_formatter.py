@@ -2,8 +2,8 @@
 test_formatter.py
 =================
 Kiểm thử toàn diện bộ định dạng tài liệu .docx (format_docx.py),
-động cơ dự phòng thuần Python (stdlib_fallback.py), cơ chế đóng gói
-cho Gemini Web (package_gemini_web.py) và các ca biên thực tế.
+động cơ dự phòng thuần Python (stdlib_fallback.py), cơ chế đóng gói & cài đặt
+đa nền tảng (package_skill.py, install_skill.py, package_gemini_web.py) và các ca biên thực tế.
 """
 
 import json

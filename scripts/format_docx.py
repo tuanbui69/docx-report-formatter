@@ -1,14 +1,16 @@
 """
 format_docx.py
 ==============
-Công cụ chuẩn hóa định dạng toàn diện cho tài liệu Microsoft Word (.docx) có sẵn:
+Công cụ chuẩn hóa định dạng toàn diện cho tài liệu Microsoft Word (.docx) có sẵn
+theo nguyên tắc chỉ định dạng, không sửa đổi nội dung văn bản gốc:
 - Khổ giấy A4, lề chuẩn (giữ nguyên hướng trang Ngang nếu có)
 - Đồng bộ font chữ Unicode 4 vùng (ascii, hAnsi, cs, eastAsia), xóa theme font ẩn
-- Tự động nhận diện và gắn Style Heading 1/2/3 (tự tạo Style nếu file gốc thiếu)
-- Bảo vệ trang bìa (Title/Subtitle, chữ lớn căn giữa) và thụt lề danh sách (numPr)
+- Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/>, tự tạo Style nếu file gốc thiếu)
+- Bảo vệ trang bìa (Title/Subtitle, khung viền offsetFrom='page', neo ngày tháng cuối bìa) và danh sách
+- Hỗ trợ bảng màu học thuật Navy (#002060) hoặc chế độ đơn sắc (--monochrome)
 - Chuẩn hóa bảng dữ liệu khớp bề rộng vùng in của từng section (tblHeader, cantSplit)
 - Co giãn ảnh tràn lề giữ tỷ lệ, tách ngắt dòng mềm (\\n / <w:br/>) trong đoạn căn đều
-- Kiểm soát Header / Footer động (auto / keep / none / --no-header / --no-footer)
+- Giữ nguyên Header/Footer có sẵn, đánh số trang thông minh và hỗ trợ xuất PDF (--pdf)
 - Tự động kiểm tra cấu trúc (audit) sau khi xuất file và dự phòng Python thuần khi thiếu python-docx
 
 Cách dùng:

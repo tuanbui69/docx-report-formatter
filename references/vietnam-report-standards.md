@@ -16,11 +16,11 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 | **Cỡ chữ nội dung** | `13.0 pt`, màu chữ `#1F1F1F` |
 | **Giãn dòng & khoảng cách đoạn** | Giãn dòng `1.3`, cách trước `0.0 pt`, cách sau `6.0 pt` |
 | **Căn lề văn xuôi** | `JUSTIFY` (Căn đều 2 bên), thụt đầu dòng `1.0 cm` |
-| **Heading 1** | `15.0 pt`, Bold, IN HOA, `#002060`, kẻ dưới (`#1F497D`), cách `14/6 pt` |
-| **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` |
-| **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` |
-| **Bảng dữ liệu** | `11.5 pt`, Header nền `#E8EEF5`, chữ `#002060` Bold, xen kẽ `#F8FAFC`, viền `#A6B1C2` |
-| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, `Trang X / Y` |
+| **Heading 1** | `15.0 pt`, Bold, IN HOA (`<w:caps/>`), `#002060`, kẻ dưới (`#1F497D`), cách `14/6 pt` *(khi bật `--monochrome`: `#1F1F1F`, mặc định tắt kẻ dưới trừ khi kèm `--h1-border`)* |
+| **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` *(đơn sắc: `#1F1F1F`)* |
+| **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` *(đơn sắc: `#1F1F1F`)* |
+| **Bảng dữ liệu** | `11.5 pt`, Header nền `#E8EEF5`, chữ `#002060` Bold, xen kẽ `#F8FAFC`, viền `#A6B1C2` *(đơn sắc: nền `#F2F2F2`, chữ `#1F1F1F`, tắt xen kẽ, viền `#8C8C8C`)* |
+| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, giữ nguyên nội dung cũ nếu có và đánh số `Trang X / Y` khi Footer trống (tôn trọng section đặt `w:pgNumType w:start="1"`) |
 
 ---
 
@@ -35,12 +35,13 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
    - Các đoạn dùng style `Title`/`Subtitle` hoặc nằm trong section trang bìa đầu tài liệu không bị ép thành `Heading 1/2` và giữ nguyên cỡ chữ lớn, căn giữa.
    - Khi trang bìa dùng khung viền trang (`w:pgBorders` `offsetFrom="page"`), tự động cân đối lề trái/phải đối xứng (giữ nguyên vùng in `16.0 cm`) và thu gọn lề dưới sát viền để nội dung bìa nằm chính giữa khung, đồng thời neo dòng địa điểm & thời gian cuối bìa (`w:framePr`) ở giữa, sát cạnh dưới trang bìa.
    - Bật `different_first_page_header_footer` khi section đầu là trang bìa để Header/Footer không đè lên trang bìa.
-3. **Bảo toàn trang Ngang (Landscape) & Danh sách (`numPr`):**
+3. **Bảo toàn trang Ngang (Landscape), Danh sách & Đánh số trang:**
    - Section đặt khổ Ngang được giữ nguyên hướng Ngang (`29.7 x 21.0 cm`) và tính bề rộng vùng in riêng cho bảng/ảnh thuộc section đó.
-   - Đoạn danh sách đánh số hoặc bullet (`w:numPr`) không bị gán đè `first_line_indent`.
+   - Đoạn danh sách đánh số hoặc bullet (`w:numPr`), style list và mục gõ tay dạng `[1] ...` hoặc `•`/`-` không bị gán đè `first_line_indent`.
+   - Khi tài liệu có section nội dung đặt bắt đầu lại số trang (`w:pgNumType w:start="1"`), các section tiền nội dung (bìa, lời cảm ơn, mục lục) giữ nguyên Header/Footer trống nếu chưa có sẵn chữ.
 4. **Bảng biểu & Hình ảnh:**
    - Bảng dữ liệu đặt `w:tblLayout="fixed"`, `w:tblW` khớp vùng in section, lặp hàng tiêu đề `w:tblHeader`, chống cắt hàng `w:cantSplit`; bảng dàn trang không viền (Quốc hiệu, Chữ ký) và hộp 1x1 được giữ nguyên.
    - Ảnh tràn lề tự thu nhỏ giữ đúng tỷ lệ, căn giữa; chú thích `Bảng X.` phía trên bảng bật `keep_with_next`.
 5. **Tùy biến linh hoạt qua CLI:**
    - Khi áp dụng `--size`, các cỡ chữ `Heading 1–3`, bảng và chú thích được dịch chuyển tương ứng để bảo toàn phân cấp thị giác.
-   - Hỗ trợ ghi đè `--font`, `--margins`, `--line-spacing`, `--align`, `--indent`, `--no-h1-uppercase`, `--no-h1-border`, `--monochrome`, `--keep-hf`, `--no-header`, `--no-footer`.
+   - Hỗ trợ ghi đè `--font`, `--font-body`, `--font-heading`, `--font-mono`, `--margins`, `--line-spacing`, `--space-after`, `--align`, `--indent`, `--h1-uppercase`/`--no-h1-uppercase`, `--h1-border`/`--no-h1-border`, `--monochrome`, `--header-mode`, `--keep-hf`, `--no-header`, `--no-footer`, `--header-left`, `--header-right`, `--footer-left`, `--skip-first-page-hf`, `--engine`, `--in-place`, `--pdf`.

@@ -1,12 +1,12 @@
 """
 report_presets.py
 =================
-Định nghĩa bộ quy chuẩn duy nhất (vn-standard) định dạng báo cáo Microsoft Word (.docx)
-và bộ hàm áp dụng tùy biến linh hoạt (font, cỡ chữ, lề, giãn dòng, căn lề).
+Định nghĩa bộ quy chuẩn duy nhất (vn-standard) định dạng báo cáo Microsoft Word (.docx),
+bảng màu Navy / đơn sắc (--monochrome) và bộ hàm áp dụng tùy biến linh hoạt + trợ giúp trang bìa.
 
 Quy chuẩn mặc định:
 - vn-standard : Chuẩn báo cáo kỹ thuật / đồ án / chuyên đề tại Việt Nam
-                (A4, lề 2-2-3-2 cm, Times New Roman 13pt, bảng màu Navy #002060).
+                (A4, lề 2-2-3-2 cm, Times New Roman 13pt, thụt đầu dòng 1.0 cm, bảng màu Navy #002060).
 """
 
 import re

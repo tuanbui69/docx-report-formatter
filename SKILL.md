@@ -2,11 +2,12 @@
 name: docx-report-formatter
 description: >-
   Chuẩn hóa và định dạng tài liệu Microsoft Word (.docx) có sẵn theo quy chuẩn Việt Nam (vn-standard):
-  khổ A4 & lề chuẩn (bảo toàn trang ngang), đồng bộ font Unicode 4 vùng (Times New Roman), nhận diện/tạo
-  Style Heading 1-3, bảo vệ trang bìa và danh sách, căn chỉnh bảng biểu và co giãn ảnh vừa vùng in,
-  tách lỗi giãn chữ (\n trong JUSTIFY), thiết lập Header/Footer động và kiểm tra cấu trúc tự động.
-  Tương thích cả các AI Agent cục bộ (Antigravity, Claude Code, Codex, Cursor) lẫn các AI bản web
-  (Gemini Web, ChatGPT Web, Claude Web) nhờ chế độ dự phòng Python thuần không cần thư viện ngoài.
+  chỉ định dạng tuyệt đối không sửa nội dung gốc, khổ A4 & lề chuẩn (bảo toàn trang ngang), đồng bộ
+  font Unicode 4 vùng (Times New Roman), nhận diện/tạo Style Heading 1-3 (<w:caps/>), hỗ trợ chế độ
+  đơn sắc (--monochrome), bảo vệ khung trang bìa & danh sách, căn chỉnh bảng biểu & co giãn ảnh vừa
+  vùng in, tách lỗi giãn chữ (\n trong JUSTIFY), bảo toàn Header/Footer & đánh số trang thông minh,
+  kèm kiểm tra cấu trúc tự động. Tương thích cả AI Agent cục bộ (Antigravity, Claude Code, Codex, Cursor)
+  lẫn AI bản web (Gemini Web, ChatGPT Web, Claude Web) nhờ động cơ dự phòng Python thuần.
 ---
 
 # Định Dạng & Chuẩn Hóa Tài Liệu Word (.docx)
@@ -52,6 +53,7 @@ Skill sử dụng **một preset chuẩn duy nhất** `vn-standard` cho báo cá
 - **Lề & giãn cách:** `--margins "2.0"` hoặc `--margins "2.0,2.0,3.0,2.0"` (`Top,Bottom,Left,Right` cm), `--line-spacing 1.5`, `--space-after 6`, `--align justify|left`, `--indent 1.0`
 - **Tiêu đề Heading & Màu sắc:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-detect-headings`, `--monochrome` (đơn sắc đen trắng trang nhã, bỏ tô màu/kẻ sọc)
 - **Header / Footer:** `--keep-hf` (giữ nguyên nội dung cũ, chỉ đồng bộ font), `--no-header`, `--no-footer`, `--header-mode auto|keep|none`, `--header-left "..."`, `--header-right "..."`, `--footer-left "..."`, `--skip-first-page-hf auto|always|never`
+- **Luồng xử lý & Xuất bản:** `--in-place` (ghi đè file gốc), `--engine auto|python-docx|stdlib`, `--pdf [duong_dan]` (xuất thêm PDF qua Word COM hoặc LibreOffice), `--no-update-docx`
 
 ---
 
@@ -93,8 +95,8 @@ Kết quả JSON trả về cho biết: số section & hướng trang (`portrait
 > - **Heading 1 IN HOA không sửa chữ gốc:** Áp dụng thuộc tính hiển thị `<w:caps/>` (`all_caps=True` trên run, style `Heading 1`, và `TOC 1` khi tài liệu có Mục lục) thay vì chuyển đổi chuỗi `.upper()`, bảo toàn nguyên vẹn từng ký tự `<w:t>`.
 > - **Header / Footer an toàn ở chế độ `auto`:** Không tự lấy `Heading 1` ghi vào Header; giữ nguyên mọi Header/Footer đã có nội dung (chỉ đồng bộ font/màu đơn sắc) và chỉ đánh số trang vào Footer đang trống trừ khi người dùng truyền `--header-left`, `--header-right`, `--footer-left`, `--no-header` hoặc `--no-footer`.
 
-1. **Justification Invariant:** Tự động tách `\n` và `<w:br/>` mềm thành các đoạn riêng trong đoạn văn `JUSTIFY` (bỏ qua đoạn có ảnh, field hoặc hyperlink) để Word không kéo dãn dòng bất thường.
+1. **Justification Invariant:** Tự động tách `\n` và `<w:br/>` mềm thành các đoạn riêng trong đoạn văn `JUSTIFY` (bỏ qua đoạn có ảnh, field, hyperlink hoặc `w:framePr`) để Word không kéo dãn dòng bất thường.
 2. **Unicode 4 vùng + xóa Theme Font:** Gán đủ `w:ascii`, `w:hAnsi`, `w:cs`, `w:eastAsia` và xóa các thuộc tính `w:*Theme` ẩn để tiếng Việt có dấu hiển thị đồng nhất trên mọi máy.
 3. **Bảo vệ trang bìa & `Title`/`Subtitle`:** Không nâng cấp style `Title`/`Subtitle` hoặc nội dung trang bìa section đầu thành `Heading 1/2`; giữ nguyên cỡ chữ lớn căn giữa (`>= 14 pt`); tự cân đối lề trái/phải trang bìa có khung viền `offsetFrom="page"` và neo phần địa điểm & thời gian (VD `"Hà Nội, tháng 12 năm 2026"`) vào chính giữa, sát cạnh dưới trang bìa.
-4. **Bảo toàn hướng Ngang & Danh sách:** Section đang ở khổ Ngang (`landscape`) được giữ nguyên hướng Ngang và tính riêng bề rộng in cho bảng/ảnh bên trong section đó; đoạn danh sách (`w:numPr`) được giữ nguyên thụt lề treo.
+4. **Bảo toàn hướng Ngang, Danh sách & Đánh số trang:** Section đang ở khổ Ngang (`landscape`) được giữ nguyên hướng Ngang và tính riêng bề rộng in cho bảng/ảnh bên trong section đó; đoạn danh sách (`w:numPr`), style list và mục gõ tay (`[1] ...`, `•`, `-`) được giữ nguyên thụt lề phù hợp; các section tiền nội dung được giữ sạch số trang khi section nội dung chính đặt bắt đầu đánh số từ `1` (`w:pgNumType w:start="1"`).
 5. **Bảng cố định & chống vỡ trang:** Bảng dữ liệu bật `tblLayout="fixed"`, `tblGrid` và `tcW` (theo dxa, xử lý cả `gridSpan`), lặp tiêu đề `w:tblHeader`, chống ngắt hàng `w:cantSplit`; bảng dàn trang không viền và hộp 1x1 được giữ nguyên.
