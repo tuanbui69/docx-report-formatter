@@ -9,6 +9,7 @@ Quy chuẩn mặc định:
                 (A4, lề 2-2-3-2 cm, Times New Roman 13pt, bảng màu Navy #002060).
 """
 
+import re
 from dataclasses import dataclass, field, replace
 from typing import Dict, Optional, Tuple
 
@@ -95,6 +96,7 @@ class ReportPreset:
     hf_size_pt: float = 10.0
     cover_style: str = "classic_border"
     page_number_label: str = "Trang"
+    monochrome: bool = False
 
     colors: ColorPalette = field(default_factory=lambda: VN_COLORS)
 
@@ -129,6 +131,26 @@ VN_COLORS = ColorPalette(
     callout_tip_border="15803D",
 )
 
+MONO_COLORS = ColorPalette(
+    primary="1F1F1F",       # Đen than chuẩn mực (không màu mè)
+    secondary="1F1F1F",
+    tertiary="1F1F1F",
+    text="1F1F1F",
+    muted="595959",
+    border="8C8C8C",
+    table_header_bg="F2F2F2",
+    table_header_fg="1F1F1F",
+    table_stripe_bg="FFFFFF",
+    code_bg="F7F7F7",
+    code_border="CCCCCC",
+    callout_note_bg="F7F7F7",
+    callout_note_border="8C8C8C",
+    callout_warn_bg="F7F7F7",
+    callout_warn_border="8C8C8C",
+    callout_tip_bg="F7F7F7",
+    callout_tip_border="8C8C8C",
+)
+
 PRESETS: Dict[str, ReportPreset] = {
     "vn-standard": ReportPreset(
         name="vn-standard",
@@ -147,6 +169,7 @@ PRESETS: Dict[str, ReportPreset] = {
         space_before_pt=0.0,
         space_after_pt=6.0,
         body_align="justify",
+        first_line_indent_cm=1.0,
         h1_size_pt=15.0,
         h1_bold=True,
         h1_uppercase=True,
@@ -215,6 +238,7 @@ def apply_preset_overrides(
     indent: Optional[float] = None,
     h1_uppercase: Optional[bool] = None,
     h1_border: Optional[bool] = None,
+    monochrome: Optional[bool] = None,
 ) -> ReportPreset:
     """Tạo bản sao ReportPreset với các tùy chỉnh người dùng ghi đè lên preset gốc."""
     updates: Dict[str, object] = {}
@@ -271,7 +295,103 @@ def apply_preset_overrides(
     if h1_uppercase is not None:
         updates["h1_uppercase"] = h1_uppercase
 
+    if monochrome is True:
+        updates["monochrome"] = True
+        updates["colors"] = MONO_COLORS
+        updates["table_stripe"] = False
+        if h1_border is None:
+            updates["h1_bottom_border"] = False
+    elif monochrome is False:
+        updates["monochrome"] = False
+        updates["colors"] = VN_COLORS
+        updates["table_stripe"] = True
+
     if h1_border is not None:
         updates["h1_bottom_border"] = h1_border
 
     return replace(preset, **updates) if updates else preset
+
+
+def is_grayscale_hex(hex_color: Optional[str]) -> bool:
+    """Kiểm tra mã màu hex có phải thang xám/đen trắng (R == G == B) hoặc auto/rỗng."""
+    if not hex_color:
+        return True
+    clean = hex_color.strip().lstrip("#").lower()
+    if clean in ("auto", ""):
+        return True
+    if len(clean) != 6:
+        return False
+    return clean[0:2] == clean[2:4] == clean[4:6]
+
+
+COVER_LOCATION_DATE_RE = re.compile(
+    r"^(?:"
+    r"(?P<loc>[A-ZĐÀ-Ỹ][A-Za-zÀ-ỹĐđ.\s]{1,42}?)\s*[,–\-]\s*"
+    r"(?:(?:ngày\s+\d{1,2}\s+)?(?:tháng\s+\d{1,2}(?:\s*[-–/]\s*\d{1,2})?,?\s+)?năm\s+(?:19|20)\d{2}"
+    r"|(?:ngày\s+)?\d{1,2}\s*[/\-]\s*\d{1,2}\s*[/\-]\s*(?:19|20)\d{2}"
+    r"|tháng\s+\d{1,2}\s*[/\-]\s*(?:19|20)\d{2}"
+    r"|\d{1,2}\s*[/\-]\s*(?:19|20)\d{2}"
+    r"|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"(?:\s+\d{1,2},?)?\s+(?:19|20)\d{2}"
+    r"|(?:19|20)\d{2})"
+    r"|(?:ngày\s+\d{1,2}\s+)?(?:tháng\s+\d{1,2}(?:\s*[-–/]\s*\d{1,2})?,?\s+)?năm\s+(?:19|20)\d{2}"
+    r")\s*\.?$",
+    re.IGNORECASE,
+)
+
+
+def is_cover_location_date(text: str) -> bool:
+    """Kiểm tra đoạn văn cuối trang bìa có phải dòng địa điểm & thời gian (VD 'Hà Nội, tháng 12 năm 2026')."""
+    clean = " ".join((text or "").strip().split())
+    if not clean or len(clean) > 90 or ":" in clean or "\n" in text:
+        return False
+    return bool(COVER_LOCATION_DATE_RE.match(clean))
+
+
+NON_INDENTED_ITEM_RE = re.compile(r"^(?:\[\d+\]\s+\S|[•●◦▪▸►\-–—\*+]\s+\S)")
+
+
+def is_non_indented_list_like(text: str) -> bool:
+    """Nhận diện đoạn dạng danh mục trích dẫn ([1] ...) hoặc gạch đầu dòng gõ tay không nên thụt đầu dòng."""
+    clean = (text or "").strip()
+    return bool(clean and NON_INDENTED_ITEM_RE.match(clean))
+
+
+def compute_cover_section_margins_cm(
+    preset: ReportPreset,
+    offset_from: str,
+    border_spaces_pt: Dict[str, Optional[float]],
+) -> Tuple[float, float, float, float]:
+    """
+    Tính lề (Top, Bottom, Left, Right) cho section trang bìa có khung viền trang (w:pgBorders).
+    Khi khung viền căn theo mép giấy (offsetFrom='page'), cân đối lề trái/phải đối xứng để giữ
+    bề rộng vùng in (16.0 cm) và đảm bảo toàn bộ nội dung trang bìa nằm chính giữa khung viền,
+    đồng thời thu gọn lề dưới sát viền để phần thời gian/địa điểm bám sát cạnh dưới bìa.
+    """
+    top_cm = preset.margin_top_cm
+    bottom_cm = preset.margin_bottom_cm
+    left_cm = preset.margin_left_cm
+    right_cm = preset.margin_right_cm
+
+    if (offset_from or "text").strip().lower() != "page":
+        return (top_cm, bottom_cm, left_cm, right_cm)
+
+    left_sp = border_spaces_pt.get("left")
+    right_sp = border_spaces_pt.get("right")
+    if left_sp is not None and right_sp is not None and abs(left_sp - right_sp) <= 2.0:
+        sym_lr = round((left_cm + right_cm) / 2.0, 2)
+        left_cm = sym_lr
+        right_cm = sym_lr
+
+    bot_sp = border_spaces_pt.get("bottom")
+    if bot_sp is not None:
+        bot_space_cm = bot_sp * 2.54 / 72.0
+        bottom_cm = min(bottom_cm, max(1.25, round(bot_space_cm + 0.55, 2)))
+
+    top_sp = border_spaces_pt.get("top")
+    if top_sp is not None:
+        top_space_cm = top_sp * 2.54 / 72.0
+        top_cm = min(top_cm, max(1.5, round(top_space_cm + 0.95, 2)))
+
+    return (top_cm, bottom_cm, left_cm, right_cm)

@@ -53,7 +53,7 @@ docx-report-formatter/
 | `vn-standard` *(duy nhất)* | Báo cáo kỹ thuật, đồ án, luận văn, tài liệu Việt Nam | A4 (`2.0 / 2.0 / 3.0 / 2.0 cm`) | `16.0 cm` | `Times New Roman`, `13 pt`, Navy `#002060` |
 
 Có thể ghi đè bất kỳ thông số nào qua CLI khi cần:
-`--font`, `--font-body`, `--font-heading`, `--size`, `--line-spacing`, `--space-after`, `--margins "T,B,L,R"`, `--align justify|left`, `--indent`, `--no-h1-uppercase`, `--no-h1-border`, `--keep-hf`, `--no-header`, `--no-footer`, `--pdf`.
+`--font`, `--font-body`, `--font-heading`, `--size`, `--line-spacing`, `--space-after`, `--margins "T,B,L,R"`, `--align justify|left`, `--indent`, `--no-h1-uppercase`, `--no-h1-border`, `--monochrome`, `--keep-hf`, `--no-header`, `--no-footer`, `--pdf`.
 
 ---
 

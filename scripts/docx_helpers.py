@@ -8,7 +8,7 @@ Microsoft Word, LibreOffice và Google Docs.
 """
 
 import re
-from typing import Callable, Optional, Sequence, List
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import docx
 from docx.enum.section import WD_ORIENT
@@ -19,7 +19,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
 
-from report_presets import ReportPreset
+from report_presets import ReportPreset, is_grayscale_hex
 
 # Thứ tự schema chuẩn cho các phần tử OOXML hay can thiệp
 SECTPR_ORDER = [
@@ -122,6 +122,7 @@ def set_run_font(
     italic: Optional[bool] = None,
     color_hex: Optional[str] = None,
     underline: Optional[bool] = None,
+    all_caps: Optional[bool] = None,
 ) -> None:
     """Thiết lập đầy đủ thuộc tính font (bao gồm 4 vùng ascii/hAnsi/cs/eastAsia cho tiếng Việt)."""
     run.font.name = font_name
@@ -138,6 +139,8 @@ def set_run_font(
         run.font.color.rgb = hex_to_rgb(color_hex)
     if underline is not None:
         run.font.underline = underline
+    if all_caps is not None:
+        run.font.all_caps = all_caps
 
 
 def set_style_font(
@@ -147,6 +150,7 @@ def set_style_font(
     bold: Optional[bool] = None,
     italic: Optional[bool] = None,
     color_hex: Optional[str] = None,
+    all_caps: Optional[bool] = None,
 ) -> None:
     """Cấu hình font đầy đủ cho một Word Style."""
     style.font.name = font_name
@@ -161,6 +165,8 @@ def set_style_font(
         style.font.italic = italic
     if color_hex is not None:
         style.font.color.rgb = hex_to_rgb(color_hex)
+    if all_caps is not None:
+        style.font.all_caps = all_caps
 
 
 def ensure_paragraph_style(
@@ -260,7 +266,8 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
         if preset.body_align == "justify"
         else WD_ALIGN_PARAGRAPH.LEFT
     )
-    pf.first_line_indent = Cm(preset.first_line_indent_cm)
+    # Giữ Normal = 0 để không làm lệch bảng dàn trang, Mục lục, Tiêu đề và danh sách kế thừa
+    pf.first_line_indent = Cm(0)
 
     # Heading 1
     h1 = ensure_paragraph_style(doc, "Heading 1", base_style=normal, outline_level=0)
@@ -271,6 +278,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
         bold=preset.h1_bold,
         italic=False,
         color_hex=preset.colors.primary,
+        all_caps=preset.h1_uppercase,
     )
     h1_pf = h1.paragraph_format
     h1_pf.space_before = Pt(preset.h1_space_before_pt)
@@ -316,6 +324,72 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     h3_pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
     h3_pf.first_line_indent = Cm(0)
 
+    has_toc_field = any(
+        "TOC" in (instr.text or "").upper()
+        for p in doc.paragraphs
+        for instr in p._p.findall(".//" + qn("w:instrText"))
+    )
+    if has_toc_field:
+        for toc_idx, is_lvl1 in ((1, True), (2, False), (3, False)):
+            toc_name = f"toc {toc_idx}"
+            toc_st = ensure_paragraph_style(doc, toc_name, base_style=normal)
+            # Đảm bảo Word nhận diện đây là built-in style toc 1/2/3 thay vì customStyle
+            toc_st.element.attrib.pop(qn("w:customStyle"), None)
+            name_el = toc_st.element.find(qn("w:name"))
+            if name_el is not None:
+                name_el.set(qn("w:val"), toc_name)
+            if toc_st.style_id.lower() == f"toc{toc_idx}" and toc_st.style_id != f"TOC{toc_idx}":
+                toc_st.style_id = f"TOC{toc_idx}"
+            set_style_font(
+                toc_st,
+                preset.font_body,
+                all_caps=(preset.h1_uppercase if is_lvl1 else None),
+            )
+
+    if preset.monochrome:
+        for st in doc.styles:
+            if st.type != WD_STYLE_TYPE.PARAGRAPH:
+                continue
+            sname = (st.name or "").strip().lower()
+            if sname in ("title", "subtitle", "tiêu đề", "phụ đề"):
+                set_style_font(st, preset.font_heading, color_hex=preset.colors.primary)
+                if sname in ("title", "tiêu đề"):
+                    st_pPr = st.element.find(qn("w:pPr"))
+                    if st_pPr is not None:
+                        remove_xml_child(st_pPr, "pBdr")
+
+
+def neutralize_element_colors_to_mono(el, border_hex: str = "1F1F1F", fill_hex: str = "F7F7F7") -> None:
+    """Chuyển các màu sắc nổi (viền trang/đoạn/bảng, nền tô) trong phần tử XML sang thang đơn sắc."""
+    for tag in ("pgBorders", "pBdr", "tblBorders", "tcBorders"):
+        for bdr in ([el] if el.tag == qn(f"w:{tag}") else el.findall(".//" + qn(f"w:{tag}"))):
+            for child in list(bdr):
+                col = child.get(qn("w:color"))
+                if col and not is_grayscale_hex(col):
+                    child.set(qn("w:color"), border_hex.lstrip("#"))
+                for attr in ("w:themeColor", "w:themeShade", "w:themeTint"):
+                    qn_attr = qn(attr)
+                    if qn_attr in child.attrib:
+                        del child.attrib[qn_attr]
+
+    for shd in el.findall(".//" + qn("w:shd")):
+        fill = shd.get(qn("w:fill"))
+        if fill and not is_grayscale_hex(fill):
+            shd.set(qn("w:fill"), fill_hex.lstrip("#"))
+        for attr in ("w:themeFill", "w:themeFillShade", "w:themeFillTint"):
+            qn_attr = qn(attr)
+            if qn_attr in shd.attrib:
+                del shd.attrib[qn_attr]
+
+
+def run_effective_color_hex(run) -> Optional[str]:
+    """Đọc mã màu hex hiện tại của run (nếu có)."""
+    rPr = run._r.rPr
+    if rPr is None:
+        return None
+    col_el = rPr.find(qn("w:color"))
+    return col_el.get(qn("w:val")) if col_el is not None else None
+
 
 def enable_update_fields_on_open(doc: docx.Document) -> None:
     """Bật cờ updateFields để Word tự cập nhật Mục lục và số trang khi mở file."""
@@ -342,6 +416,55 @@ def remove_paragraph_bottom_border(paragraph) -> None:
     pPr = paragraph._p.pPr
     if pPr is not None:
         remove_xml_child(pPr, "pBdr")
+
+
+def extract_pg_border_info(sectPr) -> Tuple[str, Dict[str, Optional[float]]]:
+    """Đọc chế độ căn viền (offsetFrom) và khoảng đệm từng cạnh (pt) của w:pgBorders."""
+    pg_borders = sectPr.find(qn("w:pgBorders"))
+    if pg_borders is None:
+        return ("text", {})
+    offset_from = (pg_borders.get(qn("w:offsetFrom")) or "text").strip().lower()
+    spaces: Dict[str, Optional[float]] = {}
+    for side in ("top", "bottom", "left", "right"):
+        side_el = pg_borders.find(qn(f"w:{side}"))
+        if side_el is not None and (side_el.get(qn("w:val")) or "").lower() not in ("", "none", "nil"):
+            sp_raw = side_el.get(qn("w:space"))
+            try:
+                spaces[side] = float(sp_raw) if sp_raw is not None else 0.0
+            except ValueError:
+                spaces[side] = 0.0
+    return (offset_from, spaces)
+
+
+def set_paragraph_bottom_frame(paragraph, width_cm: float, h_anchor: str = "page") -> None:
+    """Gắn w:framePr cố định đoạn văn căn giữa theo chiều ngang và bám sát cạnh dưới vùng lề trang."""
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pf = paragraph.paragraph_format
+    pf.space_before = Pt(0)
+    pf.space_after = Pt(0)
+    pf.line_spacing = 1.0
+    pf.first_line_indent = Cm(0)
+
+    pPr = paragraph._p.get_or_add_pPr()
+    width_dxa = cm_to_dxa(max(4.0, width_cm))
+    frame_el = parse_xml(
+        f'<w:framePr {nsdecls("w")} w:w="{width_dxa}" w:hRule="auto" '
+        f'w:vSpace="0" w:hSpace="0" w:wrap="around" '
+        f'w:hAnchor="{h_anchor}" w:xAlign="center" '
+        f'w:vAnchor="margin" w:yAlign="bottom"/>'
+    )
+    set_xml_child_ordered(pPr, frame_el, "framePr", PPR_ORDER)
+
+
+def collapse_empty_paragraph(paragraph) -> None:
+    """Thu gọn chiều cao đoạn trống (VD đoạn chứa sectPr cuối trang bìa) để tránh đẩy sang trang trắng."""
+    pf = paragraph.paragraph_format
+    pf.space_before = Pt(0)
+    pf.space_after = Pt(0)
+    pf.line_spacing = 1.0
+    pPr = paragraph._p.get_or_add_pPr()
+    rpr_el = parse_xml(f'<w:rPr {nsdecls("w")}><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr>')
+    set_xml_child_ordered(pPr, rpr_el, "rPr", PPR_ORDER)
 
 
 def add_field(
@@ -391,20 +514,100 @@ def _clear_header_or_footer_content(part) -> None:
             parent.remove(p_el)
 
 
-def sync_existing_header_footer_fonts(section, preset: ReportPreset) -> None:
+def hf_part_has_content(hf_part) -> bool:
+    """Kiểm tra một vùng Header/Footer có chứa văn bản, bảng, hình ảnh hay mã trường hay không."""
+    if hf_part is None:
+        return False
+    for p in hf_part.paragraphs:
+        if p.text.strip():
+            return True
+        el = p._p
+        if (
+            el.find(".//" + qn("w:drawing")) is not None
+            or el.find(".//" + qn("w:pict")) is not None
+            or el.find(".//" + qn("w:fldChar")) is not None
+            or el.find(".//" + qn("w:fldSimple")) is not None
+        ):
+            return True
+    for tbl in hf_part.tables:
+        for row in tbl.rows:
+            for cell in row.cells:
+                if cell.text.strip():
+                    return True
+    return False
+
+
+def sync_existing_header_footer_fonts(
+    section,
+    preset: ReportPreset,
+    sync_header: bool = True,
+    sync_footer: bool = True,
+) -> None:
     """Giữ nguyên nội dung Header/Footer gốc nhưng đồng bộ font Unicode 4 vùng."""
-    for hf_part in (section.header, section.footer, section.first_page_header, section.first_page_footer):
+    parts = []
+    if sync_header:
+        parts.extend([section.header, section.first_page_header])
+    if sync_footer:
+        parts.extend([section.footer, section.first_page_footer])
+    for hf_part in parts:
         if hf_part is None:
             continue
         for p in hf_part.paragraphs:
             for r in p.runs:
-                set_run_font(r, preset.font_body)
+                mono_hex = (
+                    preset.colors.muted
+                    if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                    else None
+                )
+                set_run_font(r, preset.font_body, color_hex=mono_hex)
         for tbl in hf_part.tables:
             for row in tbl.rows:
                 for cell in row.cells:
                     for cp in cell.paragraphs:
                         for r in cp.runs:
-                            set_run_font(r, preset.font_body)
+                            mono_hex = (
+                                preset.colors.muted
+                                if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                                else None
+                            )
+                            set_run_font(r, preset.font_body, color_hex=mono_hex)
+        if preset.monochrome:
+            neutralize_element_colors_to_mono(hf_part._element, border_hex=preset.colors.border)
+
+
+def _reset_hf_tab_stops(paragraph, printable_cm: float) -> None:
+    """Xóa tab mặc định (4680/9360) kế thừa từ style Header/Footer và đặt tab phải sát lề phải."""
+    pPr = paragraph._p.get_or_add_pPr()
+    pos_dxa = cm_to_dxa(printable_cm)
+    tabs_el = parse_xml(
+        f'<w:tabs {nsdecls("w")}>'
+        f'<w:tab w:val="clear" w:pos="4680"/>'
+        f'<w:tab w:val="clear" w:pos="9360"/>'
+        f'<w:tab w:val="right" w:pos="{pos_dxa}"/>'
+        f'</w:tabs>'
+    )
+    set_xml_child_ordered(pPr, tabs_el, "tabs", PPR_ORDER)
+
+
+def clear_section_header_footer(
+    section,
+    clear_header: bool = True,
+    clear_footer: bool = True,
+) -> None:
+    """Ngắt liên kết và xóa sạch vùng Header/Footer được chọn cho một section."""
+    if clear_header and clear_footer:
+        section.different_first_page_header_footer = False
+    target_parts = []
+    if clear_header:
+        target_parts.extend((section.header, section.first_page_header))
+    if clear_footer:
+        target_parts.extend((section.footer, section.first_page_footer))
+    for part in target_parts:
+        if part is None:
+            continue
+        if hasattr(part, "is_linked_to_previous"):
+            part.is_linked_to_previous = False
+        _clear_header_or_footer_content(part)
 
 
 def setup_header_footer(
@@ -420,8 +623,9 @@ def setup_header_footer(
     include_footer: bool = True,
     clear_header: bool = False,
     clear_footer: bool = False,
+    show_total_pages: bool = True,
 ) -> None:
-    """Thiết lập Header (có đường kẻ mảnh) và Footer (Trang X / Y) cho section."""
+    """Thiết lập Header (có đường kẻ mảnh) và Footer (Trang X / Y hoặc Trang X) cho section."""
     section.different_first_page_header_footer = different_first_page
     if different_first_page:
         _clear_header_or_footer_content(section.first_page_header)
@@ -441,8 +645,7 @@ def setup_header_footer(
         hp = header.paragraphs[0]
         hp.paragraph_format.space_before = Pt(0)
         hp.paragraph_format.space_after = Pt(4)
-        hp.paragraph_format.tab_stops.clear_all()
-        hp.paragraph_format.tab_stops.add_tab_stop(Cm(printable_cm), WD_TAB_ALIGNMENT.RIGHT)
+        _reset_hf_tab_stops(hp, printable_cm)
 
         if header_left or header_right:
             hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -465,8 +668,7 @@ def setup_header_footer(
         fp = footer.paragraphs[0]
         fp.paragraph_format.space_before = Pt(4)
         fp.paragraph_format.space_after = Pt(0)
-        fp.paragraph_format.tab_stops.clear_all()
-        fp.paragraph_format.tab_stops.add_tab_stop(Cm(printable_cm), WD_TAB_ALIGNMENT.RIGHT)
+        _reset_hf_tab_stops(fp, printable_cm)
         fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
         if footer_left:
@@ -478,10 +680,11 @@ def setup_header_footer(
         r_lbl = fp.add_run(f"{preset.page_number_label} ")
         set_run_font(r_lbl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
         add_field(fp, "PAGE", preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        r_slash = fp.add_run(" / ")
-        set_run_font(r_slash, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
-        add_field(fp, total_field, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        if show_total_pages:
+            r_slash = fp.add_run(" / ")
+            set_run_font(r_slash, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+            total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
+            add_field(fp, total_field, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
 
 
 def set_cell_background(cell, fill_hex: str) -> None:

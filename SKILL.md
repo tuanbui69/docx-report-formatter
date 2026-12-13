@@ -42,15 +42,15 @@ Skill sử dụng **một preset chuẩn duy nhất** `vn-standard` cho báo cá
 | **Khổ giấy & Hướng** | A4 (`21.0 x 29.7 cm`, tự động bảo toàn trang Ngang `29.7 x 21.0 cm`) |
 | **Lề trang (T - B - L - R)** | `2.0 - 2.0 - 3.0 - 2.0 cm` (bề rộng vùng in Dọc `16.0 cm`, Ngang `24.7 cm`) |
 | **Phông chữ** | `Times New Roman` (đồng bộ 4 vùng Unicode) · Mã nguồn: `Consolas` |
-| **Văn xuôi** | `13.0 pt`, giãn dòng `1.3`, cách đoạn sau `6.0 pt`, căn đều `JUSTIFY`, màu `#1F1F1F` |
-| **Heading 1 / 2 / 3** | H1 `15 pt` Bold IN HOA `#002060` kẻ dưới · H2 `13.5 pt` Bold `#1F497D` · H3 `13 pt` Bold Italic `#2E5A88` |
+| **Văn xuôi** | `13.0 pt`, giãn dòng `1.3`, cách đoạn sau `6.0 pt`, thụt đầu dòng `1.0 cm`, căn đều `JUSTIFY`, màu `#1F1F1F` |
+| **Heading 1 / 2 / 3** | H1 `15 pt` Bold `<w:caps/>` (hiển thị IN HOA, giữ nguyên chữ gốc) `#002060` kẻ dưới · H2 `13.5 pt` Bold `#1F497D` · H3 `13 pt` Bold Italic `#2E5A88` |
 | **Bảng & Chú thích** | `11.5 pt`, header nền `#E8EEF5` chữ `#002060` Bold, xen kẽ `#F8FAFC` · Caption `11.5 pt` Italic |
-| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, đánh số `Trang X / Y` |
+| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, giữ nguyên nội dung Header/Footer có sẵn (không tự chèn tiêu đề chương), chỉ thêm số trang `Trang X / Y` khi Footer trống (trừ `--no-footer`) |
 
 ### Các cờ tùy biến ghi đè (khi người dùng có yêu cầu riêng)
 - **Font & cỡ chữ:** `--font "Arial"`, `--font-body "..."`, `--font-heading "..."`, `--font-mono "..."`, `--size 12`
 - **Lề & giãn cách:** `--margins "2.0"` hoặc `--margins "2.0,2.0,3.0,2.0"` (`Top,Bottom,Left,Right` cm), `--line-spacing 1.5`, `--space-after 6`, `--align justify|left`, `--indent 1.0`
-- **Tiêu đề Heading:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-detect-headings`
+- **Tiêu đề Heading & Màu sắc:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-detect-headings`, `--monochrome` (đơn sắc đen trắng trang nhã, bỏ tô màu/kẻ sọc)
 - **Header / Footer:** `--keep-hf` (giữ nguyên nội dung cũ, chỉ đồng bộ font), `--no-header`, `--no-footer`, `--header-mode auto|keep|none`, `--header-left "..."`, `--header-right "..."`, `--footer-left "..."`, `--skip-first-page-hf auto|always|never`
 
 ---
@@ -88,8 +88,13 @@ Kết quả JSON trả về cho biết: số section & hướng trang (`portrait
 
 ## 4. Các Bất Biến Kỹ Thuật Bảo Toàn Tài Liệu
 
+> **Nguyên tắc cốt lõi — Chỉ định dạng, không thay đổi nội dung (Formatting-Only Invariant):**
+> Bộ công cụ chỉ điều chỉnh thuộc tính trình bày OOXML; **tuyệt đối không** sửa ký tự văn bản gốc, không thêm/bịa nội dung vào tài liệu hay Header/Footer, và không xóa đoạn văn bản/dòng trống có sẵn của người dùng:
+> - **Heading 1 IN HOA không sửa chữ gốc:** Áp dụng thuộc tính hiển thị `<w:caps/>` (`all_caps=True` trên run, style `Heading 1`, và `TOC 1` khi tài liệu có Mục lục) thay vì chuyển đổi chuỗi `.upper()`, bảo toàn nguyên vẹn từng ký tự `<w:t>`.
+> - **Header / Footer an toàn ở chế độ `auto`:** Không tự lấy `Heading 1` ghi vào Header; giữ nguyên mọi Header/Footer đã có nội dung (chỉ đồng bộ font/màu đơn sắc) và chỉ đánh số trang vào Footer đang trống trừ khi người dùng truyền `--header-left`, `--header-right`, `--footer-left`, `--no-header` hoặc `--no-footer`.
+
 1. **Justification Invariant:** Tự động tách `\n` và `<w:br/>` mềm thành các đoạn riêng trong đoạn văn `JUSTIFY` (bỏ qua đoạn có ảnh, field hoặc hyperlink) để Word không kéo dãn dòng bất thường.
 2. **Unicode 4 vùng + xóa Theme Font:** Gán đủ `w:ascii`, `w:hAnsi`, `w:cs`, `w:eastAsia` và xóa các thuộc tính `w:*Theme` ẩn để tiếng Việt có dấu hiển thị đồng nhất trên mọi máy.
-3. **Bảo vệ trang bìa & `Title`/`Subtitle`:** Không nâng cấp style `Title`/`Subtitle` hoặc nội dung trang bìa section đầu thành `Heading 1/2`; giữ nguyên cỡ chữ lớn căn giữa (`>= 14 pt`).
+3. **Bảo vệ trang bìa & `Title`/`Subtitle`:** Không nâng cấp style `Title`/`Subtitle` hoặc nội dung trang bìa section đầu thành `Heading 1/2`; giữ nguyên cỡ chữ lớn căn giữa (`>= 14 pt`); tự cân đối lề trái/phải trang bìa có khung viền `offsetFrom="page"` và neo phần địa điểm & thời gian (VD `"Hà Nội, tháng 12 năm 2026"`) vào chính giữa, sát cạnh dưới trang bìa.
 4. **Bảo toàn hướng Ngang & Danh sách:** Section đang ở khổ Ngang (`landscape`) được giữ nguyên hướng Ngang và tính riêng bề rộng in cho bảng/ảnh bên trong section đó; đoạn danh sách (`w:numPr`) được giữ nguyên thụt lề treo.
 5. **Bảng cố định & chống vỡ trang:** Bảng dữ liệu bật `tblLayout="fixed"`, `tblGrid` và `tcW` (theo dxa, xử lý cả `gridSpan`), lặp tiêu đề `w:tblHeader`, chống ngắt hàng `w:cantSplit`; bảng dàn trang không viền và hộp 1x1 được giữ nguyên.

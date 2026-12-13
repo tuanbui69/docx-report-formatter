@@ -15,7 +15,7 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 | **Phông chữ mã nguồn** | `Consolas` |
 | **Cỡ chữ nội dung** | `13.0 pt`, màu chữ `#1F1F1F` |
 | **Giãn dòng & khoảng cách đoạn** | Giãn dòng `1.3`, cách trước `0.0 pt`, cách sau `6.0 pt` |
-| **Căn lề văn xuôi** | `JUSTIFY` (Căn đều 2 bên), thụt đầu dòng `0.0 cm` |
+| **Căn lề văn xuôi** | `JUSTIFY` (Căn đều 2 bên), thụt đầu dòng `1.0 cm` |
 | **Heading 1** | `15.0 pt`, Bold, IN HOA, `#002060`, kẻ dưới (`#1F497D`), cách `14/6 pt` |
 | **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` |
 | **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` |
@@ -26,10 +26,14 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 
 ## 2. Quy Tắc Bảo Toàn Cấu Trúc Tài Liệu Có Sẵn
 
+> **Nguyên tắc cốt lõi — Chỉ định dạng, không thay đổi nội dung:**
+> Skill chỉ chuẩn hóa thuộc tính trình bày (typography, lề, giãn dòng, thụt đầu dòng, style, viền/nền bảng, co giãn ảnh) mà không sửa ký tự chữ gốc, không xóa đoạn văn bản hoặc dòng trống có sẵn, và không tự thêm hay ghi đè nội dung Header/Footer ở chế độ mặc định (`header_mode="auto"`). Heading 1 hiển thị IN HOA bằng thuộc tính OOXML `<w:caps/>` (kể cả style `Heading 1` và `TOC 1` nếu có Mục lục) nên nội dung văn bản gốc được giữ nguyên 100%.
+
 1. **Tự tạo Style thiếu & giữ liên kết Mục lục:**
    - Nếu tài liệu gốc (từ Google Docs, WPS, LibreOffice hoặc chuyển đổi PDF) chưa có Style `Heading 1`, `Heading 2`, `Heading 3`, bộ định dạng tự khởi tạo Style kèm `<w:outlineLvl>` để Word nhận diện đúng trong Navigation Pane và Mục lục.
 2. **Bảo vệ trang bìa & `Title`/`Subtitle`:**
    - Các đoạn dùng style `Title`/`Subtitle` hoặc nằm trong section trang bìa đầu tài liệu không bị ép thành `Heading 1/2` và giữ nguyên cỡ chữ lớn, căn giữa.
+   - Khi trang bìa dùng khung viền trang (`w:pgBorders` `offsetFrom="page"`), tự động cân đối lề trái/phải đối xứng (giữ nguyên vùng in `16.0 cm`) và thu gọn lề dưới sát viền để nội dung bìa nằm chính giữa khung, đồng thời neo dòng địa điểm & thời gian cuối bìa (`w:framePr`) ở giữa, sát cạnh dưới trang bìa.
    - Bật `different_first_page_header_footer` khi section đầu là trang bìa để Header/Footer không đè lên trang bìa.
 3. **Bảo toàn trang Ngang (Landscape) & Danh sách (`numPr`):**
    - Section đặt khổ Ngang được giữ nguyên hướng Ngang (`29.7 x 21.0 cm`) và tính bề rộng vùng in riêng cho bảng/ảnh thuộc section đó.
@@ -39,4 +43,4 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
    - Ảnh tràn lề tự thu nhỏ giữ đúng tỷ lệ, căn giữa; chú thích `Bảng X.` phía trên bảng bật `keep_with_next`.
 5. **Tùy biến linh hoạt qua CLI:**
    - Khi áp dụng `--size`, các cỡ chữ `Heading 1–3`, bảng và chú thích được dịch chuyển tương ứng để bảo toàn phân cấp thị giác.
-   - Hỗ trợ ghi đè `--font`, `--margins`, `--line-spacing`, `--align`, `--indent`, `--no-h1-uppercase`, `--no-h1-border`, `--keep-hf`, `--no-header`, `--no-footer`.
+   - Hỗ trợ ghi đè `--font`, `--margins`, `--line-spacing`, `--align`, `--indent`, `--no-h1-uppercase`, `--no-h1-border`, `--monochrome`, `--keep-hf`, `--no-header`, `--no-footer`.

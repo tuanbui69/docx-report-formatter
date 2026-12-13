@@ -27,15 +27,15 @@ from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Cm, Inches, Pt
+from docx.shared import Cm, Inches, Pt, RGBColor
 
 import reformat_report
-from docx_helpers import set_table_borders, set_table_fixed_widths
+from docx_helpers import SECTPR_ORDER, remove_xml_child, set_table_borders, set_table_fixed_widths, set_xml_child_ordered
 from format_docx import audit_docx, inspect_docx, reformat_docx
 from install_skill import resolve_target_roots, sync_skill_to_root
 from package_gemini_web import BUNDLE_FILES, build_gemini_web_bundle
 from package_skill import AGENT_BUNDLE_FILES, WEB_BUNDLE_FILES, build_agent_bundle, build_web_bundle
-from report_presets import apply_preset_overrides, get_preset, parse_margins
+from report_presets import apply_preset_overrides, get_preset, is_cover_location_date, is_grayscale_hex, parse_margins
 
 
 def _make_png_bytes(width: int = 1600, height: int = 600) -> bytes:
@@ -159,6 +159,7 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertEqual(reformatted_doc.paragraphs[0].runs[0].font.size, Pt(18))
         prose_p = next(p for p in reformatted_doc.paragraphs if "Bảng số liệu dưới đây" in p.text)
         self.assertEqual(prose_p.alignment, WD_ALIGN_PARAGRAPH.JUSTIFY)
+        self.assertAlmostEqual(prose_p.paragraph_format.first_line_indent.cm, 1.0, delta=0.05)
         sig_borders = reformatted_doc.tables[1]._tbl.tblPr.find(qn("w:tblBorders"))
         self.assertIsNotNone(sig_borders)
         self.assertEqual(sig_borders.find(qn("w:top")).get(qn("w:val")), "none")
@@ -472,6 +473,444 @@ class DocxFormatterTests(unittest.TestCase):
         ws_output = user_workspace / "ws_report_formatted.docx"
         self.assertTrue(ws_output.exists())
         self.assertTrue(audit_docx(str(ws_output))["passed"])
+
+    def _build_cover_with_location(
+        self,
+        filename: str,
+        closing_text: str,
+        offset_from: str = "page",
+        extra_spacers: int = 8,
+    ) -> Path:
+        raw_path = self.tmp_dir / filename
+        doc = docx.Document()
+        sec0 = doc.sections[0]
+        sec0.page_width = Inches(8.5)
+        sec0.page_height = Inches(11.0)
+        sec0.left_margin = Cm(1.5)
+        sec0.right_margin = Cm(1.5)
+        sec0._sectPr.append(
+            parse_xml(
+                f'<w:pgBorders {nsdecls("w")} w:offsetFrom="{offset_from}">'
+                f'<w:top w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'<w:left w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'<w:bottom w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'<w:right w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'</w:pgBorders>'
+            )
+        )
+        p_t = doc.add_paragraph("BÁO CÁO KỸ THUẬT", style="Title")
+        p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        for _ in range(extra_spacers):
+            doc.add_paragraph("")
+        p_loc = doc.add_paragraph()
+        p_loc.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r_loc = p_loc.add_run(closing_text)
+        r_loc.font.name = "Calibri"
+        r_loc.font.size = Pt(13)
+        r_loc.font.bold = True
+
+        doc.add_section(WD_SECTION.NEW_PAGE)
+        doc.add_paragraph("1. MỞ ĐẦU").runs[0].bold = True
+        doc.add_paragraph("Nội dung chính của báo cáo.")
+        doc.save(str(raw_path))
+        return raw_path
+
+    def test_cover_location_date_detection_and_bottom_center_anchoring(self) -> None:
+        self.assertTrue(is_cover_location_date("Hà Nội, tháng 12 năm 2026"))
+        self.assertTrue(is_cover_location_date("TP. Hồ Chí Minh, ngày 05 tháng 10 năm 2026"))
+        self.assertTrue(is_cover_location_date("Đà Nẵng, năm 2026"))
+        self.assertTrue(is_cover_location_date("Tháng 12 năm 2026"))
+        self.assertFalse(is_cover_location_date("BÁO CÁO KỸ THUẬT"))
+        self.assertFalse(is_cover_location_date("Ngày hoàn thành: 11/12/2026"))
+        self.assertFalse(is_cover_location_date("Khoa Công nghệ thông tin"))
+
+        for eng in ("python-docx", "stdlib"):
+            raw_path = self._build_cover_with_location(
+                f"cover_{eng}.docx",
+                "Hà Nội, tháng 12 năm 2026",
+                offset_from="page",
+                extra_spacers=8,
+            )
+            out_path = self.tmp_dir / f"cover_{eng}_fmt.docx"
+            stats = reformat_docx(str(raw_path), str(out_path), engine=eng)
+            self.assertTrue(stats["audit"]["passed"], f"{eng} audit failed: {stats['audit']['issues']}")
+
+            out_doc = docx.Document(str(out_path))
+            sec0, sec1 = out_doc.sections[0], out_doc.sections[1]
+            self.assertAlmostEqual(sec0.left_margin.cm, 2.5, delta=0.05)
+            self.assertAlmostEqual(sec0.right_margin.cm, 2.5, delta=0.05)
+            self.assertAlmostEqual(sec0.bottom_margin.cm, 1.4, delta=0.05)
+            self.assertAlmostEqual(sec1.left_margin.cm, 3.0, delta=0.05)
+            self.assertAlmostEqual(sec1.right_margin.cm, 2.0, delta=0.05)
+            self.assertAlmostEqual(sec1.bottom_margin.cm, 2.0, delta=0.05)
+
+            p_loc = next(p for p in out_doc.paragraphs if "Hà Nội, tháng 12 năm 2026" in p.text)
+            self.assertEqual(p_loc.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            frame_pr = p_loc._p.pPr.find(qn("w:framePr"))
+            self.assertIsNotNone(frame_pr, f"{eng} did not attach w:framePr")
+            self.assertEqual(frame_pr.get(qn("w:hAnchor")), "page")
+            self.assertEqual(frame_pr.get(qn("w:xAlign")), "center")
+            self.assertEqual(frame_pr.get(qn("w:vAnchor")), "margin")
+            self.assertEqual(frame_pr.get(qn("w:yAlign")), "bottom")
+
+            # Bảo toàn nguyên vẹn toàn bộ đoạn trống của người dùng (không tự ý xóa đoạn)
+            loc_idx = next(i for i, p in enumerate(out_doc.paragraphs) if p._p is p_loc._p)
+            empty_before = sum(1 for p in out_doc.paragraphs[1:loc_idx] if not p.text.strip())
+            self.assertEqual(empty_before, 8)
+
+        # Kiểm tra ca offsetFrom="text" giữ lề 3-2 và dùng hAnchor="margin"
+        raw_txt_bdr = self._build_cover_with_location(
+            "cover_offset_text.docx",
+            "TP. Hồ Chí Minh, ngày 05 tháng 10 năm 2026",
+            offset_from="text",
+            extra_spacers=2,
+        )
+        out_txt_bdr = self.tmp_dir / "cover_offset_text_fmt.docx"
+        reformat_docx(str(raw_txt_bdr), str(out_txt_bdr), engine="python-docx")
+        doc_tb = docx.Document(str(out_txt_bdr))
+        self.assertAlmostEqual(doc_tb.sections[0].left_margin.cm, 3.0, delta=0.05)
+        self.assertAlmostEqual(doc_tb.sections[0].right_margin.cm, 2.0, delta=0.05)
+        p_loc_tb = next(p for p in doc_tb.paragraphs if "TP. Hồ Chí Minh" in p.text)
+        self.assertEqual(p_loc_tb._p.pPr.find(qn("w:framePr")).get(qn("w:hAnchor")), "margin")
+
+        # Kiểm tra ca âm tính: đoạn cuối trang bìa không phải thời gian/địa điểm thì không gắn framePr
+        raw_neg = self._build_cover_with_location(
+            "cover_neg.docx",
+            "Khoa Công nghệ thông tin",
+            offset_from="page",
+            extra_spacers=2,
+        )
+        out_neg = self.tmp_dir / "cover_neg_fmt.docx"
+        reformat_docx(str(raw_neg), str(out_neg), engine="python-docx")
+        doc_neg = docx.Document(str(out_neg))
+        p_neg = next(p for p in doc_neg.paragraphs if "Khoa Công nghệ thông tin" in p.text)
+        self.assertIsNone(p_neg._p.pPr.find(qn("w:framePr")))
+
+    def test_monochrome_mode_removes_flashy_colors_both_engines(self) -> None:
+        raw_path = self.tmp_dir / "colorful_raw.docx"
+        doc = docx.Document()
+        sec0 = doc.sections[0]
+        sec0._sectPr.append(
+            parse_xml(
+                f'<w:pgBorders {nsdecls("w")} w:offsetFrom="page">'
+                f'<w:top w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'<w:left w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'<w:bottom w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'<w:right w:val="double" w:sz="12" w:space="24" w:color="002060"/>'
+                f'</w:pgBorders>'
+            )
+        )
+        p_t = doc.add_paragraph(style="Title")
+        p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r_t = p_t.add_run("BÁO CÁO MẪU")
+        r_t.font.size = Pt(20)
+        r_t.font.bold = True
+        r_t.font.color.rgb = RGBColor(0x00, 0x20, 0x60)
+
+        p_loc = doc.add_paragraph()
+        p_loc.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r_loc = p_loc.add_run("Hà Nội, tháng 12 năm 2026")
+        r_loc.font.color.rgb = RGBColor(0x1F, 0x49, 0x7D)
+
+        doc.add_section(WD_SECTION.NEW_PAGE)
+        p_h1 = doc.add_paragraph()
+        r_h1 = p_h1.add_run("1. TỔNG QUAN")
+        r_h1.font.bold = True
+        r_h1.font.color.rgb = RGBColor(0x00, 0x20, 0x60)
+
+        p_code = doc.add_paragraph()
+        p_code._p.get_or_add_pPr().append(
+            parse_xml(
+                f'<w:pBdr {nsdecls("w")}><w:left w:val="single" w:sz="18" w:space="6" w:color="1F497D"/></w:pBdr>'
+            )
+        )
+        p_code._p.get_or_add_pPr().append(
+            parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="EFF6FF"/>')
+        )
+        r_code = p_code.add_run("py -3 format_docx.py")
+        r_code.font.name = "Consolas"
+
+        tbl = doc.add_table(rows=3, cols=2, style="Table Grid")
+        tbl.cell(0, 0).text = "STT"
+        tbl.cell(0, 1).text = "Mục"
+        tbl.cell(1, 0).text = "1"
+        tbl.cell(1, 1).text = "Dòng 1"
+        tbl.cell(2, 0).text = "2"
+        tbl.cell(2, 1).text = "Dòng 2"
+
+        sig_tbl = doc.add_table(rows=1, cols=2)
+        set_table_borders(sig_tbl, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
+        r_sig = sig_tbl.cell(0, 0).paragraphs[0].add_run("NGƯỜI LẬP")
+        r_sig.font.color.rgb = RGBColor(0x00, 0x20, 0x60)
+
+        doc.save(str(raw_path))
+
+        mono_preset = apply_preset_overrides(get_preset("vn-standard"), monochrome=True)
+        self.assertTrue(mono_preset.monochrome)
+        self.assertFalse(mono_preset.h1_bottom_border)
+        self.assertFalse(mono_preset.table_stripe)
+
+        for eng in ("python-docx", "stdlib"):
+            out_path = self.tmp_dir / f"mono_{eng}.docx"
+            stats = reformat_docx(str(raw_path), str(out_path), preset_obj=mono_preset, engine=eng)
+            self.assertTrue(stats["audit"]["passed"], f"{eng} audit failed: {stats['audit']['issues']}")
+
+            out_doc = docx.Document(str(out_path))
+            # Kiểm tra toàn bộ mã màu w:color và w:fill trong document.xml đều thuộc thang xám
+            body_xml = out_doc.element.body
+            for c_el in body_xml.findall(".//" + qn("w:color")):
+                self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))), f"{eng} chromatic w:color={c_el.get(qn('w:val'))}")
+            for shd_el in body_xml.findall(".//" + qn("w:shd")):
+                self.assertTrue(is_grayscale_hex(shd_el.get(qn("w:fill"))), f"{eng} chromatic w:fill={shd_el.get(qn('w:fill'))}")
+            for bdr_el in list(body_xml.findall(".//" + qn("w:pgBorders"))) + list(body_xml.findall(".//" + qn("w:pBdr"))) + list(body_xml.findall(".//" + qn("w:tblBorders"))):
+                for side in bdr_el:
+                    self.assertTrue(is_grayscale_hex(side.get(qn("w:color"))), f"{eng} chromatic border={side.get(qn('w:color'))}")
+
+            # Heading 1 không có kẻ dưới, bảng dùng nền tiêu đề #F2F2F2 và không kẻ sọc
+            h1_p = next(p for p in out_doc.paragraphs if "TỔNG QUAN" in p.text)
+            self.assertIsNone(h1_p._p.pPr.find(qn("w:pBdr")))
+            hdr_shd = out_doc.tables[0].cell(0, 0)._tc.tcPr.find(qn("w:shd"))
+            row1_shd = out_doc.tables[0].cell(1, 0)._tc.tcPr.find(qn("w:shd"))
+            self.assertEqual(hdr_shd.get(qn("w:fill")).upper(), "F2F2F2")
+            self.assertEqual(row1_shd.get(qn("w:fill")).upper(), "FFFFFF")
+
+        # Kiểm tra cờ CLI --monochrome
+        cli_out = self.tmp_dir / "mono_cli.docx"
+        subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "format_docx.py"), str(raw_path), "-o", str(cli_out), "--monochrome"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cli_doc = docx.Document(str(cli_out))
+        for c_el in cli_doc.element.body.findall(".//" + qn("w:color")):
+            self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))))
+
+    def test_page_numbering_starts_from_content_section_without_header_footer_labels(self) -> None:
+        raw_path = self.tmp_dir / "frontmatter_content.docx"
+        doc = docx.Document()
+        # Section 0: Cover
+        doc.sections[0]._sectPr.append(
+            parse_xml(f'<w:pgBorders {nsdecls("w")} w:offsetFrom="page"><w:top w:val="double" w:sz="12" w:space="24" w:color="1F1F1F"/></w:pgBorders>')
+        )
+        doc.add_paragraph("BÁO CÁO KỸ THUẬT", style="Title")
+
+        # Section 1: TOC (no page numbering)
+        sec1 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec1._sectPr, "pgBorders")
+        doc.add_paragraph("MỤC LỤC")
+
+        # Section 2: Content (start=1)
+        sec2 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec2._sectPr, "pgBorders")
+        set_xml_child_ordered(
+            sec2._sectPr,
+            parse_xml(f'<w:pgNumType {nsdecls("w")} w:start="1"/>'),
+            "pgNumType",
+            SECTPR_ORDER,
+        )
+        doc.add_paragraph("1. NỘI DUNG CHÍNH").runs[0].bold = True
+
+        # Section 3: Landscape Appendix (continues numbering)
+        sec3 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec3._sectPr, "pgBorders")
+        remove_xml_child(sec3._sectPr, "pgNumType")
+        sec3.orientation = WD_ORIENT.LANDSCAPE
+        sec3.page_width = Cm(29.7)
+        sec3.page_height = Cm(21.0)
+        doc.add_paragraph("2. PHỤ LỤC").runs[0].bold = True
+        doc.save(str(raw_path))
+
+        out_path = self.tmp_dir / "frontmatter_content_fmt.docx"
+        stats = reformat_docx(
+            str(raw_path),
+            str(out_path),
+            preset_obj=apply_preset_overrides(get_preset("vn-standard"), monochrome=True),
+            no_header=True,
+            footer_left="",
+        )
+        self.assertTrue(stats["audit"]["passed"])
+
+        out_doc = docx.Document(str(out_path))
+        self.assertEqual(len(out_doc.sections), 4)
+        # Cover (sec0) và Mục lục (sec1) không có header hay footer
+        for idx in (0, 1):
+            self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].header.paragraphs), "")
+            self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
+            self.assertFalse(out_doc.sections[idx].footer.is_linked_to_previous)
+
+        # Nội dung (sec2) và Phụ lục (sec3): không header, chân trang chỉ có "Trang <PAGE>" căn phải
+        for idx in (2, 3):
+            sec = out_doc.sections[idx]
+            self.assertEqual("".join(p.text.strip() for p in sec.header.paragraphs), "")
+            fp = sec.footer.paragraphs[0]
+            self.assertEqual(fp.alignment, WD_ALIGN_PARAGRAPH.RIGHT)
+            self.assertIn("Trang", fp.text)
+            self.assertNotIn("/", fp.text)
+            instrs = [el.text or "" for el in fp._p.findall(".//" + qn("w:instrText"))]
+            self.assertTrue(any("PAGE" in t for t in instrs))
+            self.assertFalse(any("NUMPAGES" in t or "SECTIONPAGES" in t for t in instrs))
+
+    def test_first_line_indent_for_new_prose_paragraphs_both_engines(self) -> None:
+        raw_path = self.tmp_dir / "prose_indent_raw.docx"
+        doc = docx.Document()
+        doc.add_paragraph("BÁO CÁO KỸ THUẬT", style="Title").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_section(WD_SECTION.NEW_PAGE)
+        doc.add_paragraph("1. MỞ ĐẦU").runs[0].bold = True
+        doc.add_paragraph("Khổ văn bản thứ nhất ngay sau tiêu đề cần thụt đầu dòng.")
+        p_split = doc.add_paragraph()
+        p_split.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        p_split.add_run("Khổ văn bản thứ hai trước ngắt dòng.\nKhổ văn bản thứ ba sau ngắt dòng.")
+        doc.add_paragraph("- Mục liệt kê gõ tay không thụt đầu dòng.")
+        doc.add_paragraph("[1] Tài liệu tham khảo chuẩn không thụt đầu dòng.")
+        doc.save(str(raw_path))
+
+        for eng in ("python-docx", "stdlib"):
+            out_path = self.tmp_dir / f"prose_indent_{eng}.docx"
+            stats = reformat_docx(str(raw_path), str(out_path), engine=eng)
+            self.assertTrue(stats["audit"]["passed"])
+            out_doc = docx.Document(str(out_path))
+
+            # Normal style giữ first_line_indent = 0 để không ảnh hưởng bảng/tiêu đề
+            normal_ind = out_doc.styles["Normal"].paragraph_format.first_line_indent
+            self.assertTrue(normal_ind is None or abs(normal_ind.cm) < 0.01)
+
+            p_title = next(p for p in out_doc.paragraphs if "BÁO CÁO KỸ THUẬT" in p.text)
+            self.assertTrue(p_title.paragraph_format.first_line_indent is None or abs(p_title.paragraph_format.first_line_indent.cm) < 0.01)
+
+            for substr in ("Khổ văn bản thứ nhất", "Khổ văn bản thứ hai", "Khổ văn bản thứ ba"):
+                p_prose = next(p for p in out_doc.paragraphs if substr in p.text)
+                self.assertIsNotNone(p_prose.paragraph_format.first_line_indent, f"{eng} missing indent on {substr}")
+                self.assertAlmostEqual(p_prose.paragraph_format.first_line_indent.cm, 1.0, delta=0.05)
+
+            for substr in ("- Mục liệt kê", "[1] Tài liệu tham khảo"):
+                p_non = next(p for p in out_doc.paragraphs if substr in p.text)
+                ind_val = p_non.paragraph_format.first_line_indent
+                self.assertTrue(ind_val is None or abs(ind_val.cm) < 0.01, f"{eng} indented {substr}: {ind_val}")
+
+        # Kiểm tra chế độ --align left vẫn áp dụng thụt đầu dòng mặc định 1.0 cm, và --indent 0 tắt thụt đầu dòng
+        left_preset = apply_preset_overrides(get_preset("vn-standard"), align="left")
+        out_left = self.tmp_dir / "prose_left.docx"
+        reformat_docx(str(raw_path), str(out_left), preset_obj=left_preset)
+        doc_left = docx.Document(str(out_left))
+        p_left = next(p for p in doc_left.paragraphs if "Khổ văn bản thứ nhất" in p.text)
+        self.assertAlmostEqual(p_left.paragraph_format.first_line_indent.cm, 1.0, delta=0.05)
+
+        zero_preset = apply_preset_overrides(get_preset("vn-standard"), indent=0.0)
+        out_zero = self.tmp_dir / "prose_zero.docx"
+        reformat_docx(str(raw_path), str(out_zero), preset_obj=zero_preset)
+        doc_zero = docx.Document(str(out_zero))
+        p_zero = next(p for p in doc_zero.paragraphs if "Khổ văn bản thứ nhất" in p.text)
+        self.assertTrue(p_zero.paragraph_format.first_line_indent is None or abs(p_zero.paragraph_format.first_line_indent.cm) < 0.01)
+
+    def test_content_preservation_strict_no_text_or_hf_mutation_both_engines(self) -> None:
+        # 1. File có sẵn tiêu đề H1 hỗn hợp hoa/thường, TOC field, nhiều dòng trống bìa và Header/Footer tùy chỉnh
+        raw_with_hf = self.tmp_dir / "preserve_with_hf.docx"
+        doc1 = docx.Document()
+        p_cov = doc1.add_paragraph("BỘ KHOA HỌC VÀ CÔNG NGHỆ")
+        p_cov.style = doc1.styles["Title"]
+        p_cov.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        for _ in range(6):
+            doc1.add_paragraph("")
+        p_cov_loc = doc1.add_paragraph("Hà Nội, tháng 12 năm 2026")
+        p_cov_loc.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        sec1 = doc1.add_section(WD_SECTION.NEW_PAGE)
+        sec1.header.is_linked_to_previous = False
+        sec1.footer.is_linked_to_previous = False
+        custom_hdr_text = "Tài liệu nội bộ — Phòng Kỹ thuật"
+        custom_ftr_text = "Bảo mật cấp 2 — Không sao chép"
+        hr = sec1.header.paragraphs[0].add_run(custom_hdr_text)
+        hr.font.color.rgb = RGBColor(0x00, 0x70, 0xC0)
+        fr = sec1.footer.paragraphs[0].add_run(custom_ftr_text)
+        fr.font.color.rgb = RGBColor(0x00, 0x70, 0xC0)
+
+        # Chèn field TOC để kiểm tra đồng bộ <w:caps/> lên style TOC 1
+        p_toc = doc1.add_paragraph()
+        fld_b = OxmlElement("w:fldChar")
+        fld_b.set(qn("w:fldCharType"), "begin")
+        instr = OxmlElement("w:instrText")
+        instr.set(qn("xml:space"), "preserve")
+        instr.text = ' TOC \\o "1-3" \\h \\z \\u '
+        fld_s = OxmlElement("w:fldChar")
+        fld_s.set(qn("w:fldCharType"), "separate")
+        fld_e = OxmlElement("w:fldChar")
+        fld_e.set(qn("w:fldCharType"), "end")
+        p_toc.add_run()._r.append(fld_b)
+        p_toc.add_run()._r.append(instr)
+        p_toc.add_run()._r.append(fld_s)
+        p_toc.add_run("Mục lục chờ cập nhật")
+        p_toc.add_run()._r.append(fld_e)
+
+        h1_orig = "1. Tổng quan hệ thống & Phân tích kiến trúc"
+        p_h1 = doc1.add_paragraph()
+        p_h1.style = doc1.styles["Heading 1"]
+        p_h1.add_run(h1_orig)
+
+        h2_orig = "1.1. Thành phần xử lý dữ liệu"
+        p_h2 = doc1.add_paragraph()
+        p_h2.style = doc1.styles["Heading 2"]
+        p_h2.add_run(h2_orig)
+
+        prose_orig = "Đây là đoạn văn bản gốc có Tiếng Việt và Thuật ngữ API cần bảo toàn nguyên vẹn từng ký tự."
+        doc1.add_paragraph(prose_orig)
+        doc1.save(str(raw_with_hf))
+        orig_para_count = len(doc1.paragraphs)
+
+        # 2. File Header trống để chắc chắn header_mode="auto" KHÔNG tự bịa nội dung Heading 1 vào Header
+        raw_empty_hf = self.tmp_dir / "preserve_empty_hf.docx"
+        doc2 = docx.Document()
+        p_h1_2 = doc2.add_paragraph()
+        p_h1_2.style = doc2.styles["Heading 1"]
+        p_h1_2.add_run(h1_orig)
+        doc2.add_paragraph(prose_orig)
+        doc2.save(str(raw_empty_hf))
+
+        def _caps_enabled(rpr) -> bool:
+            if rpr is None:
+                return False
+            caps_el = rpr.find(qn("w:caps"))
+            if caps_el is None:
+                return False
+            val = (caps_el.get(qn("w:val")) or "1").lower()
+            return val in ("1", "true", "on")
+
+        for eng in ("python-docx", "stdlib"):
+            out1 = self.tmp_dir / f"preserved_{eng}.docx"
+            reformat_docx(str(raw_with_hf), str(out1), preset_name="vn-standard", engine=eng)
+            d1 = docx.Document(str(out1))
+
+            # Không xóa đoạn nào của người dùng
+            self.assertEqual(len(d1.paragraphs), orig_para_count, f"{eng}: paragraph count changed")
+
+            # Heading 1 và văn xuôi giữ nguyên 100% ký tự gốc (không .upper())
+            out_h1 = next(p for p in d1.paragraphs if p.text == h1_orig)
+            self.assertFalse(out_h1.text.isupper())
+            self.assertTrue(out_h1.runs and all(_caps_enabled(r._r.rPr) for r in out_h1.runs), f"{eng}: H1 runs missing <w:caps/>")
+
+            h1_style = next(s for s in d1.styles if s.name.lower() == "heading 1")
+            self.assertTrue(_caps_enabled(h1_style.element.rPr), f"{eng}: Heading 1 style missing <w:caps/>")
+            toc1_style = next(s for s in d1.styles if s.name.lower() == "toc 1")
+            self.assertTrue(_caps_enabled(toc1_style.element.rPr), f"{eng}: TOC 1 style missing <w:caps/>")
+
+            out_h2 = next((p for p in d1.paragraphs if p.text == h2_orig), None)
+            self.assertIsNotNone(out_h2, f"{eng}: H2 text altered")
+            out_prose = next((p for p in d1.paragraphs if p.text == prose_orig), None)
+            self.assertIsNotNone(out_prose, f"{eng}: prose text altered")
+
+            # Header/Footer có sẵn giữ nguyên chữ gốc ở header_mode="auto"
+            hdr_txt = "".join(p.text for p in d1.sections[1].header.paragraphs)
+            ftr_txt = "".join(p.text for p in d1.sections[1].footer.paragraphs)
+            self.assertEqual(hdr_txt, custom_hdr_text, f"{eng}: existing header modified")
+            self.assertEqual(ftr_txt, custom_ftr_text, f"{eng}: existing footer modified")
+
+            # File Header trống không bị chèn Heading 1 vào Header
+            out2 = self.tmp_dir / f"preserved_empty_hf_{eng}.docx"
+            reformat_docx(str(raw_empty_hf), str(out2), preset_name="vn-standard", engine=eng)
+            d2 = docx.Document(str(out2))
+            self.assertTrue(any(p.text == h1_orig for p in d2.paragraphs))
+            hdr2_txt = "".join(p.text for p in d2.sections[0].header.paragraphs).strip()
+            self.assertEqual(hdr2_txt, "", f"{eng}: empty header unexpectedly populated with {hdr2_txt!r}")
 
 
 if __name__ == "__main__":

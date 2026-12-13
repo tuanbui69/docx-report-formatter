@@ -30,7 +30,16 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from report_presets import ReportPreset, apply_preset_overrides, get_preset, parse_margins
+from report_presets import (
+    ReportPreset,
+    apply_preset_overrides,
+    compute_cover_section_margins_cm,
+    get_preset,
+    is_cover_location_date,
+    is_grayscale_hex,
+    is_non_indented_list_like,
+    parse_margins,
+)
 
 try:
     import docx
@@ -39,15 +48,22 @@ try:
     from docx.oxml.ns import qn
     from docx.shared import Cm, Pt
     from docx_helpers import (
+        clear_section_header_footer,
+        collapse_empty_paragraph,
         compute_smart_col_widths,
         configure_document_styles,
         configure_page_setup,
         enable_update_fields_on_open,
+        extract_pg_border_info,
         format_data_table,
+        hf_part_has_content,
         is_borderless_layout_table,
+        neutralize_element_colors_to_mono,
         remove_paragraph_bottom_border,
+        run_effective_color_hex,
         section_is_landscape,
         set_paragraph_bottom_border,
+        set_paragraph_bottom_frame,
         set_run_font,
         set_table_fixed_widths,
         setup_header_footer,
@@ -604,6 +620,11 @@ def reformat_docx(
     default_printable = sec_printable_widths[-1] if sec_printable_widths else preset.printable_width_cm
     configure_document_styles(doc, preset)
     enable_update_fields_on_open(doc)
+    if preset.monochrome:
+        for sec in doc.sections:
+            pg_bdr_el = sec._sectPr.find(qn("w:pgBorders"))
+            if pg_bdr_el is not None:
+                neutralize_element_colors_to_mono(pg_bdr_el, border_hex=preset.colors.primary)
 
     stats: Dict[str, Any] = {
         "input": in_abs,
@@ -622,9 +643,12 @@ def reformat_docx(
         "warnings": [],
     }
 
-    # 2. Tách ngắt dòng mềm trong đoạn văn xuôi căn đều (bỏ qua drawing/field/hyperlink)
+    # 2. Tách ngắt dòng mềm trong đoạn văn xuôi căn đều (bỏ qua drawing/field/hyperlink/framePr)
     for p in list(doc.paragraphs):
         if _paragraph_has_drawing(p) or _paragraph_has_field(p) or _paragraph_has_hyperlink(p):
+            continue
+        pPr_chk = p._p.pPr
+        if pPr_chk is not None and pPr_chk.find(qn("w:framePr")) is not None:
             continue
         if p.alignment in (WD_ALIGN_PARAGRAPH.JUSTIFY, WD_ALIGN_PARAGRAPH.LEFT, None):
             if preset.body_align == "justify" or p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY:
@@ -643,6 +667,59 @@ def reformat_docx(
             if p_sec_map.get(p._p) == 0 and p.text.strip()
         ]
         cover_section_active = has_pg_border or len(sec0_non_empty) <= 25
+
+    if cover_section_active:
+        sec0 = doc.sections[0]
+        has_pg_border = sec0._sectPr.find(qn("w:pgBorders")) is not None
+        offset_from, bdr_spaces = extract_pg_border_info(sec0._sectPr) if has_pg_border else ("text", {})
+        if has_pg_border:
+            t_cm, b_cm, l_cm, r_cm = compute_cover_section_margins_cm(preset, offset_from, bdr_spaces)
+            sec0.top_margin = Cm(t_cm)
+            sec0.bottom_margin = Cm(b_cm)
+            sec0.left_margin = Cm(l_cm)
+            sec0.right_margin = Cm(r_cm)
+            page_w_cm = preset.page_height_cm if section_is_landscape(sec0) else preset.page_width_cm
+            sec_printable_widths[0] = round(max(4.0, page_w_cm - l_cm - r_cm), 2)
+
+        fp_footer_txt = "".join(p.text.strip() for p in sec0.first_page_footer.paragraphs)
+        if not fp_footer_txt:
+            p_by_el = {p._p: p for p in doc.paragraphs}
+            sec0_children = [
+                ch for ch in list(doc.element.body)
+                if p_sec_map.get(ch) == 0 or tbl_sec_map.get(ch) == 0
+            ]
+            last_idx = -1
+            for idx in range(len(sec0_children) - 1, -1, -1):
+                ch = sec0_children[idx]
+                if ch.tag == qn("w:tbl"):
+                    if any((t.text or "").strip() for t in ch.findall(".//" + qn("w:t"))):
+                        last_idx = idx
+                        break
+                elif ch.tag == qn("w:p"):
+                    p_obj = p_by_el.get(ch)
+                    if p_obj is not None and (
+                        p_obj.text.strip() or _paragraph_has_drawing(p_obj) or _paragraph_has_field(p_obj)
+                    ):
+                        last_idx = idx
+                        break
+
+            if last_idx >= 0 and sec0_children[last_idx].tag == qn("w:p"):
+                p_last = p_by_el[sec0_children[last_idx]]
+                if (
+                    not _paragraph_has_drawing(p_last)
+                    and not _paragraph_has_field(p_last)
+                    and not _paragraph_has_hyperlink(p_last)
+                    and not _paragraph_is_list(p_last)
+                ):
+                    pPr_last = p_last._p.pPr
+                    has_frame = pPr_last is not None and pPr_last.find(qn("w:framePr")) is not None
+                    if has_frame or ("\n" not in p_last.text and is_cover_location_date(p_last.text)):
+                        h_anchor = "page" if (has_pg_border and offset_from == "page") else "margin"
+                        set_paragraph_bottom_frame(p_last, sec_printable_widths[0], h_anchor=h_anchor)
+                        for tail_ch in sec0_children[last_idx + 1:]:
+                            tail_p = p_by_el.get(tail_ch)
+                            if tail_p is not None:
+                                collapse_empty_paragraph(tail_p)
 
     # 3. Duyệt & chuẩn hóa toàn bộ đoạn văn bản
     for p in doc.paragraphs:
@@ -695,11 +772,15 @@ def reformat_docx(
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
             if h_level == 1:
-                if preset.h1_uppercase and not text.isupper():
-                    for r in p.runs:
-                        r.text = r.text.upper()
                 for r in p.runs:
-                    set_run_font(r, preset.font_heading, preset.h1_size_pt, bold=preset.h1_bold, color_hex=preset.colors.primary)
+                    set_run_font(
+                        r,
+                        preset.font_heading,
+                        preset.h1_size_pt,
+                        bold=preset.h1_bold,
+                        color_hex=preset.colors.primary,
+                        all_caps=preset.h1_uppercase,
+                    )
                 if preset.h1_bottom_border and p.alignment != WD_ALIGN_PARAGRAPH.CENTER:
                     set_paragraph_bottom_border(p, preset.colors.secondary, sz="6", space="4")
                 else:
@@ -747,8 +828,11 @@ def reformat_docx(
                 if preset.body_align == "justify"
                 else WD_ALIGN_PARAGRAPH.LEFT
             )
-            if not is_list_para and (p.paragraph_format.left_indent or 0) == 0 and p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY:
-                p.paragraph_format.first_line_indent = Cm(preset.first_line_indent_cm)
+            if not is_list_para and (p.paragraph_format.left_indent or 0) == 0:
+                if is_non_indented_list_like(text):
+                    p.paragraph_format.first_line_indent = Cm(0)
+                else:
+                    p.paragraph_format.first_line_indent = Cm(preset.first_line_indent_cm)
 
         if not in_cover_sec:
             p.paragraph_format.line_spacing = preset.line_spacing
@@ -759,9 +843,22 @@ def reformat_docx(
             if _is_mono_run(r):
                 set_run_font(r, preset.font_mono, max(9.0, preset.body_size_pt - 2.0), color_hex=preset.colors.secondary)
             elif is_title_style or in_cover_sec or (is_centered_or_right and r.font.size and r.font.size >= Pt(14)):
-                set_run_font(r, preset.font_heading)
+                mono_hex = (
+                    preset.colors.primary
+                    if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                    else None
+                )
+                set_run_font(r, preset.font_heading, color_hex=mono_hex)
             else:
                 set_run_font(r, preset.font_body, preset.body_size_pt, color_hex=preset.colors.text)
+        if preset.monochrome:
+            if is_title_style:
+                remove_paragraph_bottom_border(p)
+            neutralize_element_colors_to_mono(
+                p._p,
+                border_hex=preset.colors.code_border,
+                fill_hex=preset.colors.code_bg,
+            )
         stats["paragraphs_formatted"] += 1
 
     # 4. Chuẩn hóa toàn bộ bảng theo bề rộng section chứa bảng
@@ -780,7 +877,18 @@ def reformat_docx(
                     for cp in cell.paragraphs:
                         for r in cp.runs:
                             if not _is_mono_run(r):
-                                set_run_font(r, preset.font_body)
+                                mono_hex = (
+                                    preset.colors.text
+                                    if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                                    else None
+                                )
+                                set_run_font(r, preset.font_body, color_hex=mono_hex)
+            if preset.monochrome:
+                neutralize_element_colors_to_mono(
+                    tbl._tbl,
+                    border_hex=preset.colors.border,
+                    fill_hex=preset.colors.code_bg,
+                )
             stats["layout_tables_preserved"] += 1
             continue
 
@@ -810,41 +918,29 @@ def reformat_docx(
                         stats["images_resized"] += _clamp_paragraph_images(cp, sec_printable * 0.9)
         stats["tables_formatted"] += 1
 
-    # 5. Thiết lập Header & Footer
+    # 5. Thiết lập Header & Footer (bảo toàn nội dung gốc, không tự ý thêm/ghi đè chữ trừ khi được chỉ định)
     eff_header_mode = (header_mode or "auto").strip().lower()
     if eff_header_mode == "keep":
         for sec in doc.sections:
             sync_existing_header_footer_fonts(sec, preset)
     else:
-        inc_header = (eff_header_mode != "none") and (not no_header)
-        inc_footer = (eff_header_mode != "none") and (not no_footer)
         clr_header = (eff_header_mode == "none") or no_header
         clr_footer = (eff_header_mode == "none") or no_footer
+        explicit_hdr = (header_left is not None) or (header_right is not None)
+        explicit_ftr = footer_left is not None
 
-        existing_hl, existing_hr, existing_fl = "", "", ""
-        for sec in doc.sections:
-            h_txt = " ".join(p.text for p in sec.header.paragraphs).strip()
-            if h_txt and not existing_hl:
-                if "\t" in h_txt:
-                    parts = [x.strip() for x in h_txt.split("\t", 1)]
-                    existing_hl, existing_hr = parts[0], parts[1]
-                else:
-                    existing_hl = h_txt
-            f_txt = " ".join(p.text for p in sec.footer.paragraphs).strip()
-            if f_txt and "\t" in f_txt and not existing_fl:
-                existing_fl = f_txt.split("\t", 1)[0].strip()
+        eff_header_left = (header_left or "")[:60]
+        eff_header_right = header_right or ""
+        eff_footer_left = footer_left or ""
 
-        doc_title = header_left if header_left is not None else existing_hl
-        if not doc_title and stats["headings_formatted"] >= 2:
-            for p in doc.paragraphs:
-                if p.style and p.style.name == "Heading 1" and p.text.strip():
-                    doc_title = p.text.strip()
-                    break
-        doc_title = doc_title or ""
-        if len(doc_title) > 60:
-            doc_title = doc_title[:57].rstrip() + "..."
-        eff_header_right = header_right if header_right is not None else existing_hr
-        eff_footer_left = footer_left if footer_left is not None else existing_fl
+        numbered_start_idx: Optional[int] = None
+        for i, s in enumerate(doc.sections):
+            if i == 0:
+                continue
+            pg_nt = s._sectPr.find(qn("w:pgNumType"))
+            if pg_nt is not None and pg_nt.get(qn("w:start")) == "1":
+                numbered_start_idx = i
+                break
 
         for idx, sec in enumerate(doc.sections):
             sec_printable = sec_printable_widths[idx] if idx < len(sec_printable_widths) else default_printable
@@ -857,34 +953,100 @@ def reformat_docx(
                     sec.different_first_page_header_footer or len(doc.sections) > 1
                 )
 
+            if numbered_start_idx is not None and idx < numbered_start_idx:
+                hdr_has_txt = hf_part_has_content(sec.header) or (
+                    sec.different_first_page_header_footer and hf_part_has_content(sec.first_page_header)
+                )
+                ftr_has_txt = hf_part_has_content(sec.footer) or (
+                    sec.different_first_page_header_footer and hf_part_has_content(sec.first_page_footer)
+                )
+                do_clr_fm_hdr = clr_header or not hdr_has_txt
+                do_clr_fm_ftr = clr_footer or not ftr_has_txt
+                clear_section_header_footer(
+                    sec,
+                    clear_header=do_clr_fm_hdr,
+                    clear_footer=do_clr_fm_ftr,
+                )
+                if not do_clr_fm_hdr or not do_clr_fm_ftr:
+                    sync_existing_header_footer_fonts(
+                        sec,
+                        preset,
+                        sync_header=not do_clr_fm_hdr,
+                        sync_footer=not do_clr_fm_ftr,
+                    )
+                continue
+
             has_pg_border = sec._sectPr.find(qn("w:pgBorders")) is not None
             sec_hf_empty = (
-                not "".join(p.text.strip() for p in sec.header.paragraphs)
-                and not "".join(p.text.strip() for p in sec.footer.paragraphs)
+                not hf_part_has_content(sec.header)
+                and not hf_part_has_content(sec.footer)
             )
             if idx == 0 and len(doc.sections) > 1 and (has_pg_border or sec_hf_empty) and eff_header_mode != "none":
                 sec.different_first_page_header_footer = True
+                sync_existing_header_footer_fonts(sec, preset)
                 continue
 
+            has_existing_hdr = hf_part_has_content(sec.header)
+            has_existing_ftr = hf_part_has_content(sec.footer)
+
+            if clr_header:
+                inc_hdr = False
+                do_clr_hdr = True
+            elif explicit_hdr:
+                inc_hdr = bool(eff_header_left or eff_header_right)
+                do_clr_hdr = not inc_hdr
+            elif has_existing_hdr:
+                inc_hdr = False
+                do_clr_hdr = False
+                sync_existing_header_footer_fonts(sec, preset, sync_header=True, sync_footer=False)
+            else:
+                inc_hdr = False
+                do_clr_hdr = False
+
+            if clr_footer:
+                inc_ftr = False
+                do_clr_ftr = True
+            elif explicit_ftr:
+                inc_ftr = True
+                do_clr_ftr = False
+            elif has_existing_ftr:
+                inc_ftr = False
+                do_clr_ftr = False
+                sync_existing_header_footer_fonts(sec, preset, sync_header=False, sync_footer=True)
+            else:
+                inc_ftr = eff_header_mode != "none"
+                do_clr_ftr = False
+
             pg_num_type = sec._sectPr.find(qn("w:pgNumType"))
-            use_sec_pages = (
-                idx > 0
-                and pg_num_type is not None
-                and pg_num_type.get(qn("w:start")) == "1"
-            )
+            starts_at_one = idx > 0 and pg_num_type is not None and pg_num_type.get(qn("w:start")) == "1"
+            if numbered_start_idx is not None:
+                has_later_sections = any(
+                    (
+                        (doc.sections[j]._sectPr.find(qn("w:pgNumType")) is None)
+                        or (doc.sections[j]._sectPr.find(qn("w:pgNumType")).get(qn("w:start")) != "1")
+                    )
+                    for j in range(numbered_start_idx + 1, len(doc.sections))
+                )
+                use_sec_pages = starts_at_one and not has_later_sections
+                show_total = not has_later_sections
+            else:
+                use_sec_pages = starts_at_one
+                show_total = True
+
             setup_header_footer(
                 sec,
                 preset,
-                header_left=doc_title,
+                header_left=eff_header_left,
                 header_right=eff_header_right,
                 footer_left=eff_footer_left,
                 different_first_page=diff_first,
                 use_section_pages=use_sec_pages,
                 section_printable_cm=sec_printable,
-                include_header=inc_header,
-                include_footer=inc_footer,
-                clear_header=clr_header,
-                clear_footer=clr_footer,
+                include_header=inc_hdr,
+                include_footer=inc_ftr,
+                clear_header=do_clr_hdr,
+                clear_footer=do_clr_ftr,
+                show_total_pages=show_total,
             )
 
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
@@ -1019,6 +1181,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     h1_bdr_grp = parser.add_mutually_exclusive_group()
     h1_bdr_grp.add_argument("--h1-border", dest="h1_border", action="store_true", default=None, help="Bật đường kẻ dưới Heading 1")
     h1_bdr_grp.add_argument("--no-h1-border", dest="h1_border", action="store_false", help="Tắt đường kẻ dưới Heading 1")
+    parser.add_argument(
+        "--monochrome",
+        dest="monochrome",
+        action="store_true",
+        default=None,
+        help="Dùng bảng màu đen trắng / đơn sắc trung tính (không màu mè)",
+    )
 
     # Kiểm soát Header / Footer
     parser.add_argument("--header-mode", choices=["auto", "keep", "none"], default="auto", help="Chế độ xử lý Header/Footer")
@@ -1066,6 +1235,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         indent=args.indent,
         h1_uppercase=args.h1_uppercase,
         h1_border=args.h1_border,
+        monochrome=args.monochrome,
     )
     eff_header_mode = "keep" if args.keep_hf else args.header_mode
 
