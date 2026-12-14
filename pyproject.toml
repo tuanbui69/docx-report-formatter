@@ -1,7 +1,7 @@
 [project]
 name = "docx-report-formatter"
 version = "0.2.0"
-description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) theo chuẩn Việt Nam (vn-standard), hỗ trợ song song AI Agent và AI bản web với động cơ dự phòng thuần Python."
+description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) theo chuẩn Việt Nam (vn-standard) hoặc phong cách tối giản hiện đại (minimal), hỗ trợ song song AI Agent và AI bản web với động cơ dự phòng thuần Python."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

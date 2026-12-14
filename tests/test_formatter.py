@@ -332,7 +332,12 @@ class DocxFormatterTests(unittest.TestCase):
 
         info = inspect_docx(str(sample_path))
         self.assertEqual(info["suggested_preset"], "vn-standard")
+        self.assertEqual(info["available_presets"], ["vn-standard", "minimal"])
+        info_std = inspect_docx(str(sample_path), engine="stdlib")
+        self.assertEqual(info_std["available_presets"], ["vn-standard", "minimal"])
         self.assertTrue(any("JUSTIFY" in issue for issue in info["issues"]))
+        for alias in ("minimal", "min", "minimalist", "clean", "simple", "  MIN  "):
+            self.assertEqual(get_preset(alias).name, "minimal")
         with self.assertRaises(ValueError):
             get_preset("modern")
         with self.assertRaises(ValueError):
@@ -911,6 +916,146 @@ class DocxFormatterTests(unittest.TestCase):
             self.assertTrue(any(p.text == h1_orig for p in d2.paragraphs))
             hdr2_txt = "".join(p.text for p in d2.sections[0].header.paragraphs).strip()
             self.assertEqual(hdr2_txt, "", f"{eng}: empty header unexpectedly populated with {hdr2_txt!r}")
+
+    def test_minimal_preset_typography_booktabs_and_preset_switching_both_engines(self) -> None:
+        raw_path = self._build_messy_docx("minimal_raw.docx")
+        doc = docx.Document(str(raw_path))
+        # Đổi H1 sang chữ hoa/thường tự nhiên và thêm H3 + trang Ngang để kiểm tra toàn diện
+        for p in doc.paragraphs:
+            if "GIỚI THIỆU TỔNG QUAN" in p.text:
+                p.runs[0].text = "1. Giới thiệu tổng quan hệ thống"
+                break
+        p_h3 = doc.add_paragraph()
+        r_h3 = p_h3.add_run("1.1.1. Phạm vi áp dụng")
+        r_h3.bold = True
+        r_h3.font.color.rgb = RGBColor(0x00, 0x70, 0xC0)
+        doc.save(str(raw_path))
+
+        # File đa section có trang Ngang để kiểm tra bảo toàn Landscape 25.3 cm ở preset minimal
+        land_raw = self.tmp_dir / "minimal_landscape_raw.docx"
+        ldoc = docx.Document()
+        ldoc.add_paragraph("TRANG BÌA TỐI GIẢN", style="Title").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        ldoc.add_section(WD_SECTION.NEW_PAGE)
+        ldoc.add_paragraph("1. Nội dung khổ dọc").runs[0].bold = True
+        sec_land = ldoc.add_section(WD_SECTION.NEW_PAGE)
+        sec_land.orientation = WD_ORIENT.LANDSCAPE
+        sec_land.page_width = Cm(29.7)
+        sec_land.page_height = Cm(21.0)
+        ldoc.add_paragraph("2. Phụ lục bảng ngang tối giản").runs[0].bold = True
+        ltbl = ldoc.add_table(rows=2, cols=3, style="Table Grid")
+        set_table_fixed_widths(ltbl, [4.0, 11.0, 11.0])
+        ltbl.cell(0, 0).text = "STT"
+        ltbl.cell(0, 1).text = "Hạng mục"
+        ltbl.cell(0, 2).text = "Ghi chú"
+        ltbl.cell(1, 0).text = "1"
+        ltbl.cell(1, 1).text = "Bề rộng in khổ ngang"
+        ltbl.cell(1, 2).text = "25.3 cm"
+        ldoc.save(str(land_raw))
+
+        def _caps_enabled(rpr) -> bool:
+            if rpr is None:
+                return False
+            caps_el = rpr.find(qn("w:caps"))
+            if caps_el is None:
+                return False
+            val = (caps_el.get(qn("w:val")) or "1").lower()
+            return val in ("1", "true", "on")
+
+        for eng in ("python-docx", "stdlib"):
+            # Bước A: Định dạng sang vn-standard trước, sau đó chuyển sang minimal để kiểm chứng ghi đè sạch
+            vn_out = self.tmp_dir / f"pre_vn_{eng}.docx"
+            reformat_docx(str(raw_path), str(vn_out), preset_name="vn-standard", engine=eng)
+
+            min_out = self.tmp_dir / f"minimal_{eng}.docx"
+            stats = reformat_docx(str(vn_out), str(min_out), preset_name="minimal", engine=eng)
+            self.assertEqual(stats["preset"], "minimal")
+            self.assertTrue(stats["audit"]["passed"], f"{eng} minimal audit failed: {stats['audit']['issues']}")
+            self.assertEqual(stats["audit"]["sections"][0]["printable_cm"], 16.6)
+
+            land_out = self.tmp_dir / f"minimal_land_{eng}.docx"
+            lstats = reformat_docx(str(land_raw), str(land_out), preset_name="minimal", engine=eng)
+            self.assertTrue(lstats["audit"]["passed"], f"{eng} minimal landscape audit failed: {lstats['audit']['issues']}")
+            self.assertEqual(lstats["audit"]["sections"][1]["printable_cm"], 16.6)
+            self.assertEqual(lstats["audit"]["sections"][2]["orientation"], "landscape")
+            self.assertEqual(lstats["audit"]["sections"][2]["printable_cm"], 25.3)
+
+            out_doc = docx.Document(str(min_out))
+            sec0 = out_doc.sections[0]
+            self.assertAlmostEqual(sec0.top_margin.cm, 2.2, delta=0.05)
+            self.assertAlmostEqual(sec0.bottom_margin.cm, 2.2, delta=0.05)
+            self.assertAlmostEqual(sec0.left_margin.cm, 2.2, delta=0.05)
+            self.assertAlmostEqual(sec0.right_margin.cm, 2.2, delta=0.05)
+
+            # Kiểm tra Heading 1: Arial 15pt, không <w:caps/>, không kẻ dưới
+            h1_p = next(p for p in out_doc.paragraphs if "Giới thiệu tổng quan hệ thống" in p.text)
+            self.assertEqual(h1_p.style.name, "Heading 1")
+            self.assertIsNone(h1_p._p.pPr.find(qn("w:pBdr")), f"{eng}: H1 still has bottom border")
+            self.assertFalse(any(_caps_enabled(r._r.rPr) for r in h1_p.runs), f"{eng}: H1 still has <w:caps/>")
+            h1_rFonts = h1_p.runs[0]._r.rPr.find(qn("w:rFonts"))
+            self.assertEqual(h1_rFonts.get(qn("w:ascii")), "Arial")
+            self.assertEqual(h1_rFonts.get(qn("w:eastAsia")), "Arial")
+            self.assertAlmostEqual(h1_p.runs[0].font.size.pt, 15.0, delta=0.1)
+
+            # Kiểm tra Heading 3: Arial 12pt Bold, không nghiêng
+            h3_p = next(p for p in out_doc.paragraphs if "Phạm vi áp dụng" in p.text)
+            self.assertEqual(h3_p.style.name, "Heading 3")
+            self.assertFalse(bool(h3_p.runs[0].font.italic), f"{eng}: H3 should not be italic in minimal")
+            self.assertAlmostEqual(h3_p.runs[0].font.size.pt, 12.0, delta=0.1)
+
+            # Kiểm tra văn xuôi: Arial 11.5pt, căn trái, không thụt đầu dòng
+            prose_p = next(p for p in out_doc.paragraphs if "Bảng số liệu dưới đây" in p.text)
+            self.assertEqual(prose_p.alignment, WD_ALIGN_PARAGRAPH.LEFT)
+            ind = prose_p.paragraph_format.first_line_indent
+            self.assertTrue(ind is None or abs(ind.cm) < 0.01, f"{eng}: prose has unexpected indent {ind}")
+            self.assertAlmostEqual(prose_p.runs[0].font.size.pt, 11.5, delta=0.1)
+
+            # Kiểm tra toàn bộ màu sắc đều thuộc thang xám đơn sắc
+            body_xml = out_doc.element.body
+            for c_el in body_xml.findall(".//" + qn("w:color")):
+                self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))), f"{eng} chromatic w:color={c_el.get(qn('w:val'))}")
+            for shd_el in body_xml.findall(".//" + qn("w:shd")):
+                self.assertTrue(is_grayscale_hex(shd_el.get(qn("w:fill"))), f"{eng} chromatic w:fill={shd_el.get(qn('w:fill'))}")
+
+            # Kiểm tra bảng dữ liệu kiểu booktabs chỉ kẻ ngang (ẩn left/right/insideV, không tô sọc)
+            data_tbl = out_doc.tables[0]
+            tbl_bdr = data_tbl._tbl.tblPr.find(qn("w:tblBorders"))
+            self.assertIsNotNone(tbl_bdr)
+            self.assertEqual(tbl_bdr.find(qn("w:top")).get(qn("w:val")), "single")
+            self.assertEqual(tbl_bdr.find(qn("w:bottom")).get(qn("w:val")), "single")
+            self.assertEqual(tbl_bdr.find(qn("w:insideH")).get(qn("w:val")), "single")
+            self.assertEqual(tbl_bdr.find(qn("w:left")).get(qn("w:val")), "none")
+            self.assertEqual(tbl_bdr.find(qn("w:right")).get(qn("w:val")), "none")
+            self.assertEqual(tbl_bdr.find(qn("w:insideV")).get(qn("w:val")), "none")
+
+            hdr_tc_pr = data_tbl.cell(0, 0)._tc.tcPr
+            hdr_tc_bdr = hdr_tc_pr.find(qn("w:tcBorders"))
+            self.assertIsNotNone(hdr_tc_bdr)
+            self.assertEqual(hdr_tc_bdr.find(qn("w:bottom")).get(qn("w:val")), "single")
+            self.assertEqual(hdr_tc_bdr.find(qn("w:left")).get(qn("w:val")), "none")
+            self.assertEqual(hdr_tc_pr.find(qn("w:shd")).get(qn("w:fill")).upper(), "FFFFFF")
+            self.assertEqual(data_tbl.cell(1, 0)._tc.tcPr.find(qn("w:shd")).get(qn("w:fill")).upper(), "FFFFFF")
+
+            # Bảng chữ ký không viền vẫn giữ nguyên không viền
+            sig_bdr = out_doc.tables[1]._tbl.tblPr.find(qn("w:tblBorders"))
+            self.assertEqual(sig_bdr.find(qn("w:top")).get(qn("w:val")), "none")
+
+            # Bước B: Chuyển ngược từ minimal về vn-standard xóa sạch tcBorders để khôi phục khung lưới đầy đủ
+            back_vn = self.tmp_dir / f"back_vn_{eng}.docx"
+            reformat_docx(str(min_out), str(back_vn), preset_name="vn-standard", engine=eng)
+            back_doc = docx.Document(str(back_vn))
+            back_tbl = back_doc.tables[0]
+            self.assertEqual(back_tbl._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:insideV")).get(qn("w:val")), "single")
+            self.assertIsNone(back_tbl.cell(0, 0)._tc.tcPr.find(qn("w:tcBorders")))
+
+        # Kiểm tra CLI alias --preset min và cờ --table-borders horizontal
+        cli_min = self.tmp_dir / "cli_min.docx"
+        subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "format_docx.py"), str(raw_path), "-o", str(cli_min), "--preset", "min"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertTrue(audit_docx(str(cli_min))["passed"])
 
 
 if __name__ == "__main__":

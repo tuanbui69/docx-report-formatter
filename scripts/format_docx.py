@@ -3,12 +3,13 @@ format_docx.py
 ==============
 Công cụ chuẩn hóa định dạng toàn diện cho tài liệu Microsoft Word (.docx) có sẵn
 theo nguyên tắc chỉ định dạng, không sửa đổi nội dung văn bản gốc:
-- Khổ giấy A4, lề chuẩn (giữ nguyên hướng trang Ngang nếu có)
+- Hỗ trợ 2 preset chuẩn: vn-standard (mặc định chuẩn Việt Nam) và minimal (tối giản booktabs)
+- Khổ giấy A4, lề chuẩn theo preset (giữ nguyên hướng trang Ngang nếu có)
 - Đồng bộ font chữ Unicode 4 vùng (ascii, hAnsi, cs, eastAsia), xóa theme font ẩn
-- Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/>, tự tạo Style nếu file gốc thiếu)
+- Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/> khi bật IN HOA, tự tạo Style nếu thiếu)
 - Bảo vệ trang bìa (Title/Subtitle, khung viền offsetFrom='page', neo ngày tháng cuối bìa) và danh sách
-- Hỗ trợ bảng màu học thuật Navy (#002060) hoặc chế độ đơn sắc (--monochrome)
-- Chuẩn hóa bảng dữ liệu khớp bề rộng vùng in của từng section (tblHeader, cantSplit)
+- Hỗ trợ bảng màu Navy (#002060) hoặc chế độ đơn sắc (--monochrome / --no-monochrome)
+- Chuẩn hóa bảng dữ liệu khớp bề rộng vùng in của từng section (tblHeader, cantSplit, --table-borders grid|horizontal)
 - Co giãn ảnh tràn lề giữ tỷ lệ, tách ngắt dòng mềm (\\n / <w:br/>) trong đoạn căn đều
 - Giữ nguyên Header/Footer có sẵn, đánh số trang thông minh và hỗ trợ xuất PDF (--pdf)
 - Tự động kiểm tra cấu trúc (audit) sau khi xuất file và dự phòng Python thuần khi thiếu python-docx
@@ -16,6 +17,7 @@ theo nguyên tắc chỉ định dạng, không sửa đổi nội dung văn b�
 Cách dùng:
     python3 format_docx.py tai_lieu.docx --inspect
     python3 format_docx.py tai_lieu.docx -o tai_lieu_formatted.docx --preset vn-standard
+    python3 format_docx.py tai_lieu.docx -o tai_lieu_minimal.docx --preset minimal
 """
 
 import argparse
@@ -33,6 +35,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from report_presets import (
+    PRESETS,
     ReportPreset,
     apply_preset_overrides,
     compute_cover_section_margins_cm,
@@ -563,6 +566,7 @@ def inspect_docx(docx_path: str, engine: str = "auto") -> Dict[str, Any]:
         "has_existing_headers": has_any_header,
         "has_existing_footers": has_any_footer,
         "suggested_preset": "vn-standard",
+        "available_presets": list(PRESETS.keys()),
         "issues": audit["issues"],
     }
 
@@ -1158,7 +1162,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("input", help="Đường dẫn file .docx cần kiểm tra hoặc định dạng")
     parser.add_argument("-o", "--output", default=None, help="Đường dẫn file .docx đầu ra (mặc định <ten>_formatted.docx)")
-    parser.add_argument("--preset", default="vn-standard", help="Preset chuẩn mặc định: vn-standard")
+    parser.add_argument("--preset", default="vn-standard", help="Preset định dạng: vn-standard (mặc định) hoặc minimal")
     parser.add_argument("--inspect", action="store_true", help="Chỉ phân tích cấu trúc tài liệu và đề xuất preset (không sửa file)")
     parser.add_argument("--engine", choices=["auto", "python-docx", "stdlib"], default="auto", help="Động cơ xử lý XML")
     parser.add_argument("--in-place", action="store_true", help="Ghi đè trực tiếp lên file đầu vào")
@@ -1183,12 +1187,25 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     h1_bdr_grp = parser.add_mutually_exclusive_group()
     h1_bdr_grp.add_argument("--h1-border", dest="h1_border", action="store_true", default=None, help="Bật đường kẻ dưới Heading 1")
     h1_bdr_grp.add_argument("--no-h1-border", dest="h1_border", action="store_false", help="Tắt đường kẻ dưới Heading 1")
-    parser.add_argument(
+    mono_grp = parser.add_mutually_exclusive_group()
+    mono_grp.add_argument(
         "--monochrome",
         dest="monochrome",
         action="store_true",
         default=None,
         help="Dùng bảng màu đen trắng / đơn sắc trung tính (không màu mè)",
+    )
+    mono_grp.add_argument(
+        "--no-monochrome",
+        dest="monochrome",
+        action="store_false",
+        help="Tắt chế độ đơn sắc để dùng bảng màu nhấn (khi ghi đè lên preset minimal)",
+    )
+    parser.add_argument(
+        "--table-borders",
+        choices=["grid", "horizontal"],
+        default=None,
+        help="Ghi đè kiểu viền bảng dữ liệu: grid (khung lưới) hoặc horizontal (chỉ kẻ ngang)",
     )
 
     # Kiểm soát Header / Footer
@@ -1238,6 +1255,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         h1_uppercase=args.h1_uppercase,
         h1_border=args.h1_border,
         monochrome=args.monochrome,
+        table_borders=args.table_borders,
     )
     eff_header_mode = "keep" if args.keep_hf else args.header_mode
 
