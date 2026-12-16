@@ -4,9 +4,10 @@ stdlib_fallback.py
 Động cơ dự phòng thuần Python (chỉ dùng zipfile + xml.etree.ElementTree),
 không phụ thuộc thư viện bên thứ ba (python-docx / lxml).
 
-Tự động được kích hoạt khi chạy trên sandbox (ví dụ Gemini Web không có
-sẵn python-docx và không có mạng để pip install). Hỗ trợ đầy đủ các thao
-tác định dạng lõi trên XML sẵn có và kiểm tra cấu trúc (audit / inspect).
+Tự động được kích hoạt khi chạy trên sandbox (ví dụ Gemini Web / ChatGPT Web không có
+sẵn python-docx và không có mạng để pip install). Hỗ trợ đầy đủ các thao tác định dạng lõi,
+tạo mới XML Header/Footer & quan hệ OOXML, đánh số trang đa section (vn-footer, nd30, thesis,
+La Mã tiền nội dung) và kiểm tra cấu trúc (audit / inspect).
 """
 
 import copy
@@ -19,8 +20,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from report_presets import (
     ReportPreset,
+    classify_hf_state,
     compute_cover_section_margins_cm,
+    compute_section_page_plans,
+    detect_single_section_cover,
     get_preset,
+    inspect_hf_element_stats,
     is_cover_location_date,
     is_grayscale_hex,
     is_non_indented_list_like,
@@ -33,6 +38,13 @@ A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 XML_NS = "http://www.w3.org/XML/1998/namespace"
+REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+
+HDR_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
+FTR_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer"
+HDR_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"
+FTR_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
 
 DEFAULT_NAMESPACES = {
     "w": W_NS,
@@ -474,28 +486,431 @@ def _collapse_empty_p(p_el: ET.Element) -> None:
     _set_child_ordered(pPr, rPr, "rPr", PPR_ORDER)
 
 
-def _first_page_footer_has_text(sectPr: ET.Element, entries: Dict[str, bytes]) -> bool:
+def _parse_rels_map(entries: Dict[str, bytes]) -> Dict[str, str]:
+    """Ánh xạ rId -> đường dẫn file trong gói zip (vd 'word/footer1.xml')."""
     rels_bytes = entries.get("word/_rels/document.xml.rels")
     if not rels_bytes:
-        return False
-    first_rid = None
+        return {}
+    rels_root = ET.fromstring(rels_bytes)
+    out: Dict[str, str] = {}
+    for rel in rels_root:
+        rid = rel.get("Id") or ""
+        target = (rel.get("Target") or "").strip()
+        if not rid or not target:
+            continue
+        norm = target.lstrip("/")
+        if not norm.startswith("word/") and not norm.startswith(".."):
+            norm = "word/" + norm
+        out[rid] = norm
+    return out
+
+
+def _get_sect_pg_num_type(sectPr: ET.Element) -> Tuple[Optional[str], Optional[int]]:
+    pg_nt = sectPr.find(_w("pgNumType"))
+    if pg_nt is None:
+        return None, None
+    fmt = pg_nt.get(_w("fmt"))
+    raw_start = pg_nt.get(_w("start"))
+    start_val: Optional[int] = None
+    if raw_start is not None:
+        try:
+            start_val = int(raw_start)
+        except ValueError:
+            start_val = None
+    return fmt, start_val
+
+
+def _set_sect_pg_num_type(sectPr: ET.Element, fmt: Optional[str] = None, start: Optional[int] = None) -> None:
+    existing_fmt, existing_start = _get_sect_pg_num_type(sectPr)
+    eff_fmt = fmt if fmt is not None else existing_fmt
+    eff_start = start if start is not None else existing_start
+    if eff_fmt is None and eff_start is None:
+        _remove_children(sectPr, "pgNumType")
+        return
+    pg_el = ET.Element(_w("pgNumType"))
+    if eff_fmt:
+        pg_el.set(_w("fmt"), eff_fmt)
+    if eff_start is not None:
+        pg_el.set(_w("start"), str(eff_start))
+    _set_child_ordered(sectPr, pg_el, "pgNumType", SECTPR_ORDER)
+
+
+def _resolve_sections_hf_paths(
+    sections: Sequence[ET.Element],
+    rels_map: Dict[str, str],
+) -> List[Dict[str, Optional[str]]]:
+    """Giải quyết đường dẫn header/footer hiệu lực cho từng section (kể cả kế thừa link_to_previous)."""
+    resolved: List[Dict[str, Optional[str]]] = []
+    prev: Dict[str, Optional[str]] = {
+        "hdr_default": None,
+        "hdr_first": None,
+        "ftr_default": None,
+        "ftr_first": None,
+    }
+    for sec in sections:
+        cur = dict(prev)
+        for href in sec.findall(_w("headerReference")):
+            rtype = (href.get(_w("type")) or "default").lower()
+            rid = href.get(_qn(R_NS, "id")) or ""
+            if rtype == "default" and rid in rels_map:
+                cur["hdr_default"] = rels_map[rid]
+            elif rtype == "first" and rid in rels_map:
+                cur["hdr_first"] = rels_map[rid]
+        for fref in sec.findall(_w("footerReference")):
+            rtype = (fref.get(_w("type")) or "default").lower()
+            rid = fref.get(_qn(R_NS, "id")) or ""
+            if rtype == "default" and rid in rels_map:
+                cur["ftr_default"] = rels_map[rid]
+            elif rtype == "first" and rid in rels_map:
+                cur["ftr_first"] = rels_map[rid]
+        resolved.append(cur)
+        prev = cur
+    return resolved
+
+
+def _inspect_hf_path_xml(part_path: Optional[str], entries: Dict[str, bytes]) -> Tuple[str, bool, str]:
+    if not part_path or part_path not in entries:
+        return "empty", False, ""
+    root = _parse_xml_bytes(entries[part_path])
+    return inspect_hf_element_stats(root, W_NS)
+
+
+def _first_page_footer_has_text(sectPr: ET.Element, entries: Dict[str, bytes]) -> bool:
+    rels_map = _parse_rels_map(entries)
     for fref in sectPr.findall(_w("footerReference")):
         if (fref.get(_w("type")) or "").lower() == "first":
-            first_rid = fref.get(_qn(R_NS, "id"))
-            break
-    if not first_rid:
-        return False
-    rels_root = _parse_xml_bytes(rels_bytes)
-    for rel in rels_root:
-        if rel.get("Id") == first_rid:
-            target = (rel.get("Target") or "").lstrip("/")
-            if not target.startswith("word/"):
-                target = "word/" + target
-            f_bytes = entries.get(target)
-            if f_bytes:
-                f_root = _parse_xml_bytes(f_bytes)
-                return any((t.text or "").strip() for t in f_root.findall(".//" + _w("t")))
+            rid = fref.get(_qn(R_NS, "id")) or ""
+            state, _, _ = _inspect_hf_path_xml(rels_map.get(rid), entries)
+            return state != "empty"
     return False
+
+
+def _set_sect_hf_ref(sectPr: ET.Element, kind: str, ref_type: str, rid: str) -> None:
+    """Cập nhật <w:headerReference>/<w:footerReference> theo đúng w:type và thứ tự schema."""
+    local = "headerReference" if kind == "header" else "footerReference"
+    tag_qn = _w(local)
+    for existing in list(sectPr.findall(tag_qn)):
+        if (existing.get(_w("type")) or "default").lower() == ref_type:
+            sectPr.remove(existing)
+    ref_el = ET.Element(tag_qn)
+    ref_el.set(_w("type"), ref_type)
+    ref_el.set(_qn(R_NS, "id"), rid)
+    _insert_ordered(sectPr, ref_el, local, SECTPR_ORDER)
+
+
+def _ensure_own_hf_part(
+    sec: ET.Element,
+    sections: Sequence[ET.Element],
+    kind: str,
+    ref_type: str,
+    entries: Dict[str, bytes],
+    rels_root: ET.Element,
+    ct_root: ET.Element,
+) -> str:
+    """Đảm bảo section có part XML Header/Footer riêng (không dùng chung với section khác)."""
+    local = "headerReference" if kind == "header" else "footerReference"
+    rel_type = HDR_REL_TYPE if kind == "header" else FTR_REL_TYPE
+    content_type = HDR_CONTENT_TYPE if kind == "header" else FTR_CONTENT_TYPE
+    prefix = "header" if kind == "header" else "footer"
+
+    existing_rid = None
+    for ref_el in sec.findall(_w(local)):
+        if (ref_el.get(_w("type")) or "default").lower() == ref_type:
+            existing_rid = ref_el.get(_qn(R_NS, "id"))
+            break
+
+    rels_by_id: Dict[str, str] = {}
+    max_rid_num = 0
+    for rel in list(rels_root):
+        rid_str = rel.get("Id") or ""
+        m = re.match(r"^rId(\d+)$", rid_str)
+        if m:
+            max_rid_num = max(max_rid_num, int(m.group(1)))
+        tgt = (rel.get("Target") or "").lstrip("/")
+        if tgt and not tgt.startswith("word/") and not tgt.startswith(".."):
+            tgt = "word/" + tgt
+        if rid_str and tgt:
+            rels_by_id[rid_str] = tgt
+
+    if existing_rid and existing_rid in rels_by_id:
+        ref_count = sum(
+            1
+            for s in sections
+            for r in s.findall(_w(local))
+            if r.get(_qn(R_NS, "id")) == existing_rid
+        )
+        part_path = rels_by_id[existing_rid]
+        if ref_count <= 1 and part_path in entries:
+            return part_path
+
+    # Cấp phát part XML & rId mới
+    idx_num = 1
+    while f"word/{prefix}{idx_num}.xml" in entries:
+        idx_num += 1
+    part_path = f"word/{prefix}{idx_num}.xml"
+    target_rel = f"{prefix}{idx_num}.xml"
+
+    max_rid_num += 1
+    new_rid = f"rId{max_rid_num}"
+    while new_rid in rels_by_id:
+        max_rid_num += 1
+        new_rid = f"rId{max_rid_num}"
+
+    rel_el = ET.SubElement(rels_root, f"{{{REL_NS}}}Relationship")
+    rel_el.set("Id", new_rid)
+    rel_el.set("Type", rel_type)
+    rel_el.set("Target", target_rel)
+
+    ct_part_name = "/" + part_path
+    has_override = any(
+        (ov.get("PartName") or "") == ct_part_name
+        for ov in ct_root.findall(f"{{{CT_NS}}}Override")
+    )
+    if not has_override:
+        ov_el = ET.SubElement(ct_root, f"{{{CT_NS}}}Override")
+        ov_el.set("PartName", ct_part_name)
+        ov_el.set("ContentType", content_type)
+
+    _set_sect_hf_ref(sec, kind, ref_type, new_rid)
+    return part_path
+
+
+def _make_empty_hf_root(kind: str) -> ET.Element:
+    root = ET.Element(_w("hdr" if kind == "header" else "ftr"))
+    ET.SubElement(root, _w("p"))
+    return root
+
+
+def _make_hf_text_run(
+    text: str,
+    font_name: str,
+    size_pt: float,
+    italic: bool,
+    color_hex: str,
+) -> ET.Element:
+    r = ET.Element(_w("r"))
+    rPr = ET.SubElement(r, _w("rPr"))
+    _set_rpr_font(rPr, font_name, size_pt=size_pt, italic=italic, color_hex=color_hex)
+    if text == "\t":
+        ET.SubElement(r, _w("tab"))
+    else:
+        t = ET.SubElement(r, _w("t"))
+        if text != text.strip():
+            t.set(_qn(XML_NS, "space"), "preserve")
+        t.text = text
+    return r
+
+
+def _append_hf_field(
+    p_el: ET.Element,
+    field_name: str,
+    font_name: str,
+    size_pt: float,
+    italic: bool,
+    color_hex: str,
+    placeholder: str = "1",
+) -> None:
+    def _mk_r() -> ET.Element:
+        r = ET.Element(_w("r"))
+        rPr = ET.SubElement(r, _w("rPr"))
+        _set_rpr_font(rPr, font_name, size_pt=size_pt, italic=italic, color_hex=color_hex)
+        return r
+
+    r_b = _mk_r()
+    fc_b = ET.SubElement(r_b, _w("fldChar"))
+    fc_b.set(_w("fldCharType"), "begin")
+    p_el.append(r_b)
+
+    r_i = _mk_r()
+    instr = ET.SubElement(r_i, _w("instrText"))
+    instr.set(_qn(XML_NS, "space"), "preserve")
+    instr.text = f" {field_name} "
+    p_el.append(r_i)
+
+    r_s = _mk_r()
+    fc_s = ET.SubElement(r_s, _w("fldChar"))
+    fc_s.set(_w("fldCharType"), "separate")
+    p_el.append(r_s)
+
+    r_v = _mk_r()
+    t_v = ET.SubElement(r_v, _w("t"))
+    t_v.text = placeholder
+    p_el.append(r_v)
+
+    r_e = _mk_r()
+    fc_e = ET.SubElement(r_e, _w("fldChar"))
+    fc_e.set(_w("fldCharType"), "end")
+    p_el.append(r_e)
+
+
+def _reset_hf_tabs_stdlib(
+    p_el: ET.Element,
+    printable_cm: float,
+    include_center: bool = False,
+    include_right: bool = True,
+) -> None:
+    pPr = _get_or_add(p_el, _w("pPr"), PPR_ORDER)
+    tabs = ET.Element(_w("tabs"))
+    for pos in ("4680", "9360"):
+        t_clr = ET.SubElement(tabs, _w("tab"))
+        t_clr.set(_w("val"), "clear")
+        t_clr.set(_w("pos"), pos)
+    if include_center:
+        t_ctr = ET.SubElement(tabs, _w("tab"))
+        t_ctr.set(_w("val"), "center")
+        t_ctr.set(_w("pos"), str(_cm_to_dxa(printable_cm / 2.0)))
+    if include_right:
+        t_rgt = ET.SubElement(tabs, _w("tab"))
+        t_rgt.set(_w("val"), "right")
+        t_rgt.set(_w("pos"), str(_cm_to_dxa(printable_cm)))
+    _set_child_ordered(pPr, tabs, "tabs", PPR_ORDER)
+
+
+def _append_page_number_runs_stdlib(
+    p_el: ET.Element,
+    preset: ReportPreset,
+    use_section_pages: bool = False,
+    show_total_pages: bool = True,
+) -> None:
+    sz = preset.page_number_size_pt
+    it = preset.page_number_italic
+    col = preset.resolved_page_number_color()
+    fmt = preset.page_number_format
+    label = preset.page_number_label
+    total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
+
+    def _add_t(val: str) -> None:
+        p_el.append(_make_hf_text_run(val, preset.font_body, sz, it, col))
+
+    def _add_f(name: str) -> None:
+        _append_hf_field(p_el, name, preset.font_body, sz, it, col)
+
+    if fmt == "number":
+        _add_f("PAGE")
+    elif fmt == "dash":
+        _add_t("- ")
+        _add_f("PAGE")
+        _add_t(" -")
+    elif fmt == "page":
+        if label:
+            _add_t(f"{label} ")
+        _add_f("PAGE")
+    elif fmt == "x-of-y":
+        _add_f("PAGE")
+        if show_total_pages:
+            _add_t(" / ")
+            _add_f(total_field)
+    else:  # "page-of-total"
+        if label:
+            _add_t(f"{label} ")
+        _add_f("PAGE")
+        if show_total_pages:
+            _add_t(" / ")
+            _add_f(total_field)
+
+
+def _populate_hf_root_stdlib(
+    kind: str,
+    left_text: str,
+    right_text: str,
+    pn_slot: Optional[str],
+    preset: ReportPreset,
+    printable_cm: float,
+    use_section_pages: bool,
+    show_total_pages: bool,
+) -> ET.Element:
+    root = _make_empty_hf_root(kind)
+    p_el = root.find(_w("p"))
+    is_header = kind == "header"
+    if is_header:
+        _set_p_spacing(p_el, before_pt=0.0, after_pt=4.0)
+    else:
+        _set_p_spacing(p_el, before_pt=4.0, after_pt=0.0)
+
+    has_left_txt = bool(left_text)
+    has_right_txt = bool(right_text)
+    if not has_left_txt and not has_right_txt and pn_slot is None:
+        return root
+
+    color_muted = preset.colors.muted
+
+    def _add_lbl(val: str) -> None:
+        p_el.append(_make_hf_text_run(val, preset.font_body, preset.hf_size_pt, True, color_muted))
+
+    if not has_left_txt and not has_right_txt and pn_slot is not None:
+        _reset_hf_tabs_stdlib(p_el, printable_cm, include_center=False, include_right=False)
+        _set_p_jc(p_el, pn_slot)
+        _append_page_number_runs_stdlib(
+            p_el,
+            preset,
+            use_section_pages=use_section_pages,
+            show_total_pages=show_total_pages,
+        )
+    else:
+        has_center_slot = pn_slot == "center"
+        has_right_slot = has_right_txt or pn_slot == "right"
+        _reset_hf_tabs_stdlib(
+            p_el,
+            printable_cm,
+            include_center=has_center_slot,
+            include_right=has_right_slot,
+        )
+        _set_p_jc(p_el, "left")
+
+        if has_left_txt:
+            _add_lbl(left_text)
+        if pn_slot == "left":
+            if has_left_txt:
+                _add_lbl(" · ")
+            _append_page_number_runs_stdlib(
+                p_el,
+                preset,
+                use_section_pages=use_section_pages,
+                show_total_pages=show_total_pages,
+            )
+
+        if has_center_slot:
+            _add_lbl("\t")
+            _append_page_number_runs_stdlib(
+                p_el,
+                preset,
+                use_section_pages=use_section_pages,
+                show_total_pages=show_total_pages,
+            )
+
+        if has_right_slot:
+            _add_lbl("\t")
+            if has_right_txt:
+                _add_lbl(right_text)
+            if pn_slot == "right":
+                if has_right_txt:
+                    _add_lbl(" · ")
+                _append_page_number_runs_stdlib(
+                    p_el,
+                    preset,
+                    use_section_pages=use_section_pages,
+                    show_total_pages=show_total_pages,
+                )
+
+    if is_header and (has_left_txt or has_right_txt):
+        _set_p_bottom_border(p_el, preset.colors.border, sz="4", space="3")
+    return root
+
+
+def _sync_hf_part_fonts_stdlib(part_path: Optional[str], entries: Dict[str, bytes], preset: ReportPreset) -> None:
+    if not part_path or part_path not in entries:
+        return
+    hf_root = _parse_xml_bytes(entries[part_path])
+    for r in hf_root.findall(".//" + _w("r")):
+        mono_hex = (
+            preset.colors.muted
+            if (preset.monochrome and not is_grayscale_hex(_r_color_hex(r)))
+            else None
+        )
+        _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body, color_hex=mono_hex)
+    if preset.monochrome:
+        _neutralize_el_colors_to_mono(hf_root, border_hex=preset.colors.border, fill_hex=preset.colors.code_bg)
+    entries[part_path] = _serialize_xml(hf_root)
 
 
 def _build_style_map(styles_root: Optional[ET.Element]) -> Dict[str, str]:
@@ -1149,8 +1564,9 @@ def inspect_docx_stdlib(docx_path: str) -> Dict[str, Any]:
     """Phân tích cấu trúc nhanh của file .docx ở chế độ thuần Python."""
     with zipfile.ZipFile(docx_path, "r") as zf:
         names = set(zf.namelist())
-        doc_root = _parse_xml_bytes(zf.read("word/document.xml"))
-        styles_root = _parse_xml_bytes(zf.read("word/styles.xml")) if "word/styles.xml" in names else None
+        entries = {name: zf.read(name) for name in names}
+        doc_root = _parse_xml_bytes(entries["word/document.xml"])
+        styles_root = _parse_xml_bytes(entries["word/styles.xml"]) if "word/styles.xml" in entries else None
 
     style_map = _build_style_map(styles_root)
     body = doc_root.find(_w("body"))
@@ -1172,7 +1588,7 @@ def inspect_docx_stdlib(docx_path: str) -> Dict[str, Any]:
                 all_texts.append(txt)
         sid = _get_p_style_id(p)
         sname = style_map.get(sid, sid.lower())
-        if sname in ("title", "subtitle"):
+        if sname in ("title", "subtitle", "tiêu đề", "phụ đề"):
             title_subtitle += 1
         if _p_has_num_pr(p) or "list" in sname or "bullet" in sname:
             list_paragraphs += 1
@@ -1190,10 +1606,44 @@ def inspect_docx_stdlib(docx_path: str) -> Dict[str, Any]:
                     fonts_used.add(val)
 
     audit = audit_docx_stdlib(docx_path)
+    rels_map = _parse_rels_map(entries)
+    resolved_hf = _resolve_sections_hf_paths(sections, rels_map)
+    sec_details: List[Dict[str, Any]] = []
+    has_any_header = False
+    has_any_footer = False
+    for idx, sec in enumerate(sections):
+        base_info = audit["sections"][idx] if idx < len(audit["sections"]) else {}
+        hdr_state, hdr_has_pn, h_txt = _inspect_hf_path_xml(resolved_hf[idx]["hdr_default"], entries)
+        ftr_state, ftr_has_pn, f_txt = _inspect_hf_path_xml(resolved_hf[idx]["ftr_default"], entries)
+        if hdr_state != "empty":
+            has_any_header = True
+        if ftr_state != "empty":
+            has_any_footer = True
+        pg_fmt, pg_start = _get_sect_pg_num_type(sec)
+        pgMar = sec.find(_w("pgMar"))
+        margins_cm = {
+            "top": round(int(pgMar.get(_w("top"), "1134")) * 2.54 / 1440.0, 2) if pgMar is not None else 2.0,
+            "bottom": round(int(pgMar.get(_w("bottom"), "1134")) * 2.54 / 1440.0, 2) if pgMar is not None else 2.0,
+            "left": round(int(pgMar.get(_w("left"), "1701")) * 2.54 / 1440.0, 2) if pgMar is not None else 3.0,
+            "right": round(int(pgMar.get(_w("right"), "1134")) * 2.54 / 1440.0, 2) if pgMar is not None else 2.0,
+        }
+        sec_details.append({
+            **base_info,
+            "margins_cm": margins_cm,
+            "has_pg_borders": sec.find(_w("pgBorders")) is not None,
+            "different_first_page": sec.find(_w("titlePg")) is not None,
+            "pg_num_type": {"fmt": pg_fmt, "start": pg_start} if (pg_fmt or pg_start is not None) else None,
+            "header_state": hdr_state,
+            "footer_state": ftr_state,
+            "has_page_number_field": bool(hdr_has_pn or ftr_has_pn),
+            "header_preview": h_txt[:80],
+            "footer_preview": f_txt[:80],
+        })
+
     return {
         "file": os.path.abspath(docx_path),
         "engine": "stdlib",
-        "sections": audit["sections"],
+        "sections": sec_details,
         "fonts_used": sorted(fonts_used),
         "paragraph_stats": {
             "total": len(body.findall(_w("p"))),
@@ -1205,6 +1655,8 @@ def inspect_docx_stdlib(docx_path: str) -> Dict[str, Any]:
         },
         "sample_headings": sample_headings,
         "tables_total": audit["tables_total"],
+        "has_existing_headers": has_any_header,
+        "has_existing_footers": has_any_footer,
         "has_existing_header_parts": any(n.startswith("word/header") for n in names),
         "has_existing_footer_parts": any(n.startswith("word/footer") for n in names),
         "suggested_preset": "vn-standard",
@@ -1223,6 +1675,8 @@ def reformat_docx_stdlib(
     header_left: Optional[str] = None,
     header_right: Optional[str] = None,
     footer_left: Optional[str] = None,
+    skip_first_page_hf: str = "auto",
+    force_page_numbers: bool = False,
 ) -> Dict[str, Any]:
     """Chuẩn hóa file .docx bằng Python thuần (zipfile + ElementTree)."""
     in_abs = os.path.abspath(input_path)
@@ -1249,6 +1703,10 @@ def reformat_docx_stdlib(
 
     body = doc_root.find(_w("body"))
     sections, p_sec_map, tbl_sec_map = _collect_sections_and_element_map(body)
+    if preset.page_start_section is not None and preset.page_start_section >= len(sections):
+        raise ValueError(
+            f"--page-start-section {preset.page_start_section} vượt quá số section hiện có (0..{len(sections) - 1})."
+        )
     sec_printables = [_configure_sect_page_setup(sec, preset) for sec in sections]
     if preset.monochrome:
         for sec in sections:
@@ -1288,6 +1746,34 @@ def reformat_docx_stdlib(
 
     # Cập nhật lại mapping sau khi chèn đoạn tách mới
     _, p_sec_map, tbl_sec_map = _collect_sections_and_element_map(body)
+
+    # Thu thập tín hiệu trang bìa 1 section (trước khi chỉnh run font)
+    single_section_has_cover = False
+    if len(sections) == 1:
+        has_pg_bdr0 = sections[0].find(_w("pgBorders")) is not None
+        para_signals = []
+        for p in body.findall(_w("p")):
+            sid_p = _get_p_style_id(p)
+            sname_p = style_map.get(sid_p, sid_p.lower())
+            is_title_p = sname_p in ("title", "subtitle", "tiêu đề", "phụ đề")
+            is_centered_p = _get_p_jc(p) == "center"
+            sizes = [sz for sz in (_run_size_pt(r) for r in p.findall(_w("r"))) if sz is not None]
+            max_pt_p = max(sizes) if sizes else None
+            pPr_p = p.find(_w("pPr"))
+            pbb_p = pPr_p.find(_w("pageBreakBefore")) if pPr_p is not None else None
+            br_before_p = pbb_p is not None and (pbb_p.get(_w("val")) or "1").lower() not in ("0", "false", "off")
+            br_inside_p = any(
+                br.get(_w("type")) == "page"
+                for br in p.findall(".//" + _w("br"))
+            )
+            para_signals.append((_p_text(p), is_title_p, is_centered_p, max_pt_p, br_before_p, br_inside_p))
+        single_section_has_cover = detect_single_section_cover(has_pg_bdr0, para_signals)
+
+    section_h1s: List[List[str]] = [[] for _ in sections]
+    section_has_toc: List[bool] = [False for _ in sections]
+    sec0_has_title_style = False
+    sec0_has_h1 = False
+    sec0_non_empty_count = 0
 
     # Xác định section 0 có phải trang bìa riêng không
     cover_section_active = False
@@ -1364,6 +1850,11 @@ def reformat_docx_stdlib(
             continue
 
         if _p_has_field(p):
+            for instr in p.findall(".//" + _w("instrText")):
+                if "TOC" in (instr.text or "").upper():
+                    if 0 <= sec_idx < len(section_has_toc):
+                        section_has_toc[sec_idx] = True
+                    break
             for r in p.findall(_w("r")):
                 if not _is_mono_r(r):
                     _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body)
@@ -1375,7 +1866,15 @@ def reformat_docx_stdlib(
 
         sid = _get_p_style_id(p)
         sname = style_map.get(sid, sid.lower())
-        is_title_style = sname in ("title", "subtitle")
+        is_title_style = sname in ("title", "subtitle", "tiêu đề", "phụ đề")
+        if sec_idx == 0:
+            sec0_non_empty_count += 1
+            if is_title_style:
+                sec0_has_title_style = True
+            elif sname == "heading 1" or sid.lower() == "heading1" or (
+                detect_headings and _detect_heading_level(p, style_map) == 1
+            ):
+                sec0_has_h1 = True
         in_cover_sec = cover_section_active and sec_idx == 0
 
         h_level: Optional[int] = None
@@ -1391,6 +1890,8 @@ def reformat_docx_stdlib(
                     h_level = 3
 
         if h_level in (1, 2, 3):
+            if h_level == 1 and 0 <= sec_idx < len(section_h1s):
+                section_h1s[sec_idx].append(txt)
             target_key = f"Heading {h_level}"
             target_sid = resolved_style_ids.get(target_key, f"Heading{h_level}")
             if sid != target_sid:
@@ -1515,57 +2016,179 @@ def reformat_docx_stdlib(
                 stats["images_resized"] += _clamp_p_images(p, sec_printable * 0.9)
         stats["tables_formatted"] += 1
 
-    # 4. Cập nhật Header/Footer XML có sẵn (nếu có) và cảnh báo rõ nếu thiếu file quan hệ
-    has_hdr = any(k.startswith("word/header") and k.endswith(".xml") for k in entries)
-    has_ftr = any(k.startswith("word/footer") and k.endswith(".xml") for k in entries)
-    for name in list(entries.keys()):
-        if name.startswith("word/header") and name.endswith(".xml"):
-            hf_root = _parse_xml_bytes(entries[name])
-            if header_mode == "none" or no_header:
-                for p in list(hf_root.findall(_w("p"))):
-                    for r in list(p.findall(_w("r"))):
-                        p.remove(r)
-                    pPr = p.find(_w("pPr"))
-                    if pPr is not None:
-                        _remove_children(pPr, "pBdr")
-            else:
-                for r in hf_root.findall(".//" + _w("r")):
-                    mono_hex = (
-                        preset.colors.muted
-                        if (preset.monochrome and not is_grayscale_hex(_r_color_hex(r)))
-                        else None
-                    )
-                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body, color_hex=mono_hex)
-                if preset.monochrome:
-                    _neutralize_el_colors_to_mono(hf_root, border_hex=preset.colors.border, fill_hex=preset.colors.code_bg)
-            entries[name] = _serialize_xml(hf_root)
-        elif name.startswith("word/footer") and name.endswith(".xml"):
-            hf_root = _parse_xml_bytes(entries[name])
-            if header_mode == "none" or no_footer:
-                for p in list(hf_root.findall(_w("p"))):
-                    for r in list(p.findall(_w("r"))):
-                        p.remove(r)
-            else:
-                for r in hf_root.findall(".//" + _w("r")):
-                    mono_hex = (
-                        preset.colors.muted
-                        if (preset.monochrome and not is_grayscale_hex(_r_color_hex(r)))
-                        else None
-                    )
-                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body, color_hex=mono_hex)
-                if preset.monochrome:
-                    _neutralize_el_colors_to_mono(hf_root, border_hex=preset.colors.border, fill_hex=preset.colors.code_bg)
-            entries[name] = _serialize_xml(hf_root)
+    # 4. Thiết lập Header, Footer & Đánh số trang (hỗ trợ tạo mới part XML & quan hệ chuẩn OOXML)
+    _register_xml_namespaces(entries["word/document.xml"])
+    rels_bytes = entries.get("word/_rels/document.xml.rels")
+    rels_root = ET.fromstring(rels_bytes) if rels_bytes else ET.Element(f"{{{REL_NS}}}Relationships")
+    ct_bytes = entries.get("[Content_Types].xml")
+    ct_root = ET.fromstring(ct_bytes) if ct_bytes else ET.Element(f"{{{CT_NS}}}Types")
 
-    if header_mode != "none" and header_mode != "keep":
-        if (not no_header and not has_hdr and (header_left or header_right)) or (not no_footer and not has_ftr):
+    eff_header_mode = (header_mode or "auto").strip().lower()
+    eff_header_left = (header_left or "")[:60]
+    eff_header_right = header_right or ""
+    eff_footer_left = footer_left or ""
+
+    rels_map = _parse_rels_map(entries)
+    resolved_hf = _resolve_sections_hf_paths(sections, rels_map)
+    synced_parts = set()
+
+    if eff_header_mode == "keep":
+        if preset.page_number_explicit or force_page_numbers:
             stats["warnings"].append(
-                "Đang chạy ở chế độ dự phòng Python thuần (thiếu python-docx): đã định dạng toàn bộ nội dung chính, bảng, ảnh và đồng bộ Header/Footer có sẵn, nhưng không tạo mới file XML quan hệ Header/Footer chưa từng có trong tài liệu gốc."
+                "Đang dùng --header-mode keep (--keep-hf): giữ nguyên Header/Footer gốc và bỏ qua cấu hình đánh số trang mới."
             )
+        for idx in range(len(sections)):
+            for key in ("hdr_default", "hdr_first", "ftr_default", "ftr_first"):
+                path = resolved_hf[idx][key]
+                if path and path not in synced_parts:
+                    _sync_hf_part_fonts_stdlib(path, entries, preset)
+                    synced_parts.add(path)
+    else:
+        orig_hdr_states: List[str] = []
+        orig_ftr_states: List[str] = []
+        orig_fp_hdr_states: List[str] = []
+        orig_fp_ftr_states: List[str] = []
+        orig_sec_diff_first: List[bool] = []
+        orig_sec_has_pg_borders: List[bool] = []
+        orig_pg_fmts: List[Optional[str]] = []
+        orig_pg_starts: List[Optional[int]] = []
+
+        for idx, sec in enumerate(sections):
+            h_st, _, _ = _inspect_hf_path_xml(resolved_hf[idx]["hdr_default"], entries)
+            f_st, _, _ = _inspect_hf_path_xml(resolved_hf[idx]["ftr_default"], entries)
+            diff_orig = sec.find(_w("titlePg")) is not None
+            fp_h_st = _inspect_hf_path_xml(resolved_hf[idx]["hdr_first"], entries)[0] if diff_orig else "empty"
+            fp_f_st = _inspect_hf_path_xml(resolved_hf[idx]["ftr_first"], entries)[0] if diff_orig else "empty"
+            pg_fmt, pg_start = _get_sect_pg_num_type(sec)
+            orig_hdr_states.append(h_st)
+            orig_ftr_states.append(f_st)
+            orig_fp_hdr_states.append(fp_h_st)
+            orig_fp_ftr_states.append(fp_f_st)
+            orig_sec_diff_first.append(diff_orig)
+            orig_sec_has_pg_borders.append(sec.find(_w("pgBorders")) is not None)
+            orig_pg_fmts.append(pg_fmt)
+            orig_pg_starts.append(pg_start)
+
+        plans, plan_warnings = compute_section_page_plans(
+            num_sections=len(sections),
+            preset=preset,
+            header_mode=eff_header_mode,
+            no_header=no_header,
+            no_footer=no_footer,
+            header_left=header_left,
+            header_right=header_right,
+            footer_left=footer_left,
+            skip_first_page_hf=skip_first_page_hf,
+            force_page_numbers=force_page_numbers,
+            cover_section_active=cover_section_active,
+            single_section_has_cover=single_section_has_cover,
+            sec0_has_title_style=sec0_has_title_style,
+            sec0_has_h1=sec0_has_h1,
+            sec0_non_empty_count=sec0_non_empty_count,
+            orig_sec_diff_first=orig_sec_diff_first,
+            orig_sec_has_pg_borders=orig_sec_has_pg_borders,
+            orig_hdr_states=orig_hdr_states,
+            orig_ftr_states=orig_ftr_states,
+            orig_fp_hdr_states=orig_fp_hdr_states,
+            orig_fp_ftr_states=orig_fp_ftr_states,
+            orig_pg_starts=orig_pg_starts,
+            orig_pg_fmts=orig_pg_fmts,
+            section_h1s=section_h1s,
+            section_has_toc=section_has_toc,
+        )
+        stats["warnings"].extend(plan_warnings)
+
+        for idx, sec in enumerate(sections):
+            plan = plans[idx]
+            sec_printable = sec_printables[idx] if idx < len(sec_printables) else default_printable
+            if plan.pg_num_fmt is not None or plan.pg_num_start is not None:
+                _set_sect_pg_num_type(sec, fmt=plan.pg_num_fmt, start=plan.pg_num_start)
+
+            if plan.different_first_page:
+                _set_child_ordered(sec, ET.Element(_w("titlePg")), "titlePg", SECTPR_ORDER)
+                if plan.clear_first_page_header:
+                    fp_h_path = _ensure_own_hf_part(sec, sections, "header", "first", entries, rels_root, ct_root)
+                    entries[fp_h_path] = _serialize_xml(_make_empty_hf_root("header"))
+                else:
+                    p_path = resolved_hf[idx]["hdr_first"]
+                    if p_path and p_path not in synced_parts:
+                        _sync_hf_part_fonts_stdlib(p_path, entries, preset)
+                        synced_parts.add(p_path)
+                if plan.clear_first_page_footer:
+                    fp_f_path = _ensure_own_hf_part(sec, sections, "footer", "first", entries, rels_root, ct_root)
+                    entries[fp_f_path] = _serialize_xml(_make_empty_hf_root("footer"))
+                else:
+                    p_path = resolved_hf[idx]["ftr_first"]
+                    if p_path and p_path not in synced_parts:
+                        _sync_hf_part_fonts_stdlib(p_path, entries, preset)
+                        synced_parts.add(p_path)
+            else:
+                _remove_children(sec, "titlePg")
+
+            # Header default
+            if plan.header_action == "keep":
+                p_path = resolved_hf[idx]["hdr_default"]
+                if p_path and p_path not in synced_parts:
+                    _sync_hf_part_fonts_stdlib(p_path, entries, preset)
+                    synced_parts.add(p_path)
+            elif plan.header_action == "clear":
+                h_path = _ensure_own_hf_part(sec, sections, "header", "default", entries, rels_root, ct_root)
+                entries[h_path] = _serialize_xml(_make_empty_hf_root("header"))
+                if not plan.different_first_page:
+                    fp_h_path = resolved_hf[idx]["hdr_first"]
+                    if fp_h_path:
+                        fp_own = _ensure_own_hf_part(sec, sections, "header", "first", entries, rels_root, ct_root)
+                        entries[fp_own] = _serialize_xml(_make_empty_hf_root("header"))
+            else:  # "write"
+                h_path = _ensure_own_hf_part(sec, sections, "header", "default", entries, rels_root, ct_root)
+                h_root = _populate_hf_root_stdlib(
+                    kind="header",
+                    left_text=eff_header_left,
+                    right_text=eff_header_right,
+                    pn_slot=plan.header_pn_slot,
+                    preset=preset,
+                    printable_cm=sec_printable,
+                    use_section_pages=plan.use_section_pages,
+                    show_total_pages=plan.show_total_pages,
+                )
+                entries[h_path] = _serialize_xml(h_root)
+
+            # Footer default
+            if plan.footer_action == "keep":
+                p_path = resolved_hf[idx]["ftr_default"]
+                if p_path and p_path not in synced_parts:
+                    _sync_hf_part_fonts_stdlib(p_path, entries, preset)
+                    synced_parts.add(p_path)
+            elif plan.footer_action == "clear":
+                f_path = _ensure_own_hf_part(sec, sections, "footer", "default", entries, rels_root, ct_root)
+                entries[f_path] = _serialize_xml(_make_empty_hf_root("footer"))
+                if not plan.different_first_page:
+                    fp_f_path = resolved_hf[idx]["ftr_first"]
+                    if fp_f_path:
+                        fp_own = _ensure_own_hf_part(sec, sections, "footer", "first", entries, rels_root, ct_root)
+                        entries[fp_own] = _serialize_xml(_make_empty_hf_root("footer"))
+            else:  # "write"
+                f_path = _ensure_own_hf_part(sec, sections, "footer", "default", entries, rels_root, ct_root)
+                f_root = _populate_hf_root_stdlib(
+                    kind="footer",
+                    left_text=eff_footer_left,
+                    right_text="",
+                    pn_slot=plan.footer_pn_slot,
+                    preset=preset,
+                    printable_cm=sec_printable,
+                    use_section_pages=plan.use_section_pages,
+                    show_total_pages=plan.show_total_pages,
+                )
+                entries[f_path] = _serialize_xml(f_root)
 
     entries["word/document.xml"] = _serialize_xml(doc_root)
     if styles_root is not None:
         entries["word/styles.xml"] = _serialize_xml(styles_root)
+
+    ET.register_namespace("", REL_NS)
+    entries["word/_rels/document.xml.rels"] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
+    ET.register_namespace("", CT_NS)
+    entries["[Content_Types].xml"] = ET.tostring(ct_root, encoding="utf-8", xml_declaration=True)
 
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     tmp_out = out_abs + ".tmp"

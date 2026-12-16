@@ -19,7 +19,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
 
-from report_presets import ReportPreset, is_grayscale_hex
+from report_presets import ReportPreset, inspect_hf_element_stats, is_grayscale_hex
 
 # Thứ tự schema chuẩn cho các phần tử OOXML hay can thiệp
 SECTPR_ORDER = [
@@ -501,11 +501,18 @@ def add_field(
 
 
 def _clear_header_or_footer_content(part) -> None:
-    """Xóa sạch nội dung văn bản và đường kẻ dư thừa trong Header/Footer."""
+    """Xóa sạch nội dung văn bản, SDT số trang, bảng và đường kẻ dư thừa trong Header/Footer."""
+    el = part._element
+    for child in list(el):
+        if child.tag in (qn("w:sdt"), qn("w:tbl")):
+            el.remove(child)
     if not part.paragraphs:
-        return
+        part.add_paragraph()
     first_p = part.paragraphs[0]
-    first_p.text = ""
+    pPr_tag = qn("w:pPr")
+    for p_child in list(first_p._p):
+        if p_child.tag != pPr_tag:
+            first_p._p.remove(p_child)
     remove_paragraph_bottom_border(first_p)
     for extra_p in list(part.paragraphs[1:]):
         p_el = extra_p._p
@@ -514,27 +521,55 @@ def _clear_header_or_footer_content(part) -> None:
             parent.remove(p_el)
 
 
+def inspect_hf_part(hf_part) -> Tuple[str, bool, str]:
+    """Phân tích trạng thái Header/Footer: ('empty'|'page_number_only'|'custom', has_page_field, preview)."""
+    if hf_part is None:
+        return "empty", False, ""
+    return inspect_hf_element_stats(hf_part._element)
+
+
 def hf_part_has_content(hf_part) -> bool:
     """Kiểm tra một vùng Header/Footer có chứa văn bản, bảng, hình ảnh hay mã trường hay không."""
-    if hf_part is None:
-        return False
-    for p in hf_part.paragraphs:
-        if p.text.strip():
-            return True
-        el = p._p
-        if (
-            el.find(".//" + qn("w:drawing")) is not None
-            or el.find(".//" + qn("w:pict")) is not None
-            or el.find(".//" + qn("w:fldChar")) is not None
-            or el.find(".//" + qn("w:fldSimple")) is not None
-        ):
-            return True
-    for tbl in hf_part.tables:
-        for row in tbl.rows:
-            for cell in row.cells:
-                if cell.text.strip():
-                    return True
-    return False
+    state, _, _ = inspect_hf_part(hf_part)
+    return state != "empty"
+
+
+def get_section_pg_num_type(section) -> Tuple[Optional[str], Optional[int]]:
+    """Đọc định dạng (w:fmt) và số trang bắt đầu (w:start) hiện có trên section."""
+    pg_nt = section._sectPr.find(qn("w:pgNumType"))
+    if pg_nt is None:
+        return None, None
+    fmt = pg_nt.get(qn("w:fmt"))
+    raw_start = pg_nt.get(qn("w:start"))
+    start_val: Optional[int] = None
+    if raw_start is not None:
+        try:
+            start_val = int(raw_start)
+        except ValueError:
+            start_val = None
+    return fmt, start_val
+
+
+def set_section_pg_num_type(
+    section,
+    fmt: Optional[str] = None,
+    start: Optional[int] = None,
+) -> None:
+    """Thiết lập hoặc cập nhật <w:pgNumType> theo đúng thứ tự schema OOXML."""
+    existing_fmt, existing_start = get_section_pg_num_type(section)
+    eff_fmt = fmt if fmt is not None else existing_fmt
+    eff_start = start if start is not None else existing_start
+    if eff_fmt is None and eff_start is None:
+        remove_xml_child(section._sectPr, "pgNumType")
+        return
+
+    attrs = []
+    if eff_fmt:
+        attrs.append(f'w:fmt="{eff_fmt}"')
+    if eff_start is not None:
+        attrs.append(f'w:start="{eff_start}"')
+    pg_el = parse_xml(f'<w:pgNumType {nsdecls("w")} {" ".join(attrs)}/>')
+    set_xml_child_ordered(section._sectPr, pg_el, "pgNumType", SECTPR_ORDER)
 
 
 def sync_existing_header_footer_fonts(
@@ -575,17 +610,25 @@ def sync_existing_header_footer_fonts(
             neutralize_element_colors_to_mono(hf_part._element, border_hex=preset.colors.border)
 
 
-def _reset_hf_tab_stops(paragraph, printable_cm: float) -> None:
-    """Xóa tab mặc định (4680/9360) kế thừa từ style Header/Footer và đặt tab phải sát lề phải."""
+def _reset_hf_tab_stops(
+    paragraph,
+    printable_cm: float,
+    include_center: bool = False,
+    include_right: bool = True,
+) -> None:
+    """Xóa tab mặc định (4680/9360) kế thừa từ style Header/Footer và đặt tab giữa/phải theo vùng in."""
     pPr = paragraph._p.get_or_add_pPr()
-    pos_dxa = cm_to_dxa(printable_cm)
-    tabs_el = parse_xml(
-        f'<w:tabs {nsdecls("w")}>'
-        f'<w:tab w:val="clear" w:pos="4680"/>'
-        f'<w:tab w:val="clear" w:pos="9360"/>'
-        f'<w:tab w:val="right" w:pos="{pos_dxa}"/>'
-        f'</w:tabs>'
-    )
+    tab_nodes = [
+        '<w:tab w:val="clear" w:pos="4680"/>',
+        '<w:tab w:val="clear" w:pos="9360"/>',
+    ]
+    if include_center:
+        center_dxa = cm_to_dxa(printable_cm / 2.0)
+        tab_nodes.append(f'<w:tab w:val="center" w:pos="{center_dxa}"/>')
+    if include_right:
+        right_dxa = cm_to_dxa(printable_cm)
+        tab_nodes.append(f'<w:tab w:val="right" w:pos="{right_dxa}"/>')
+    tabs_el = parse_xml(f'<w:tabs {nsdecls("w")}>{"".join(tab_nodes)}</w:tabs>')
     set_xml_child_ordered(pPr, tabs_el, "tabs", PPR_ORDER)
 
 
@@ -610,6 +653,135 @@ def clear_section_header_footer(
         _clear_header_or_footer_content(part)
 
 
+def _append_page_number_runs(
+    paragraph,
+    preset: ReportPreset,
+    use_section_pages: bool = False,
+    show_total_pages: bool = True,
+) -> None:
+    """Chèn cụm chạy (runs) hiển thị số trang theo định dạng và style trong preset."""
+    size_pt = preset.page_number_size_pt
+    italic = preset.page_number_italic
+    color_hex = preset.resolved_page_number_color()
+    fmt = preset.page_number_format
+    label = preset.page_number_label
+    total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
+
+    def _add_txt(val: str) -> None:
+        r = paragraph.add_run(val)
+        set_run_font(r, preset.font_body, size_pt, italic=italic, color_hex=color_hex)
+
+    def _add_fld(name: str) -> None:
+        add_field(paragraph, name, preset.font_body, size_pt, italic=italic, color_hex=color_hex)
+
+    if fmt == "number":
+        _add_fld("PAGE")
+    elif fmt == "dash":
+        _add_txt("- ")
+        _add_fld("PAGE")
+        _add_txt(" -")
+    elif fmt == "page":
+        if label:
+            _add_txt(f"{label} ")
+        _add_fld("PAGE")
+    elif fmt == "x-of-y":
+        _add_fld("PAGE")
+        if show_total_pages:
+            _add_txt(" / ")
+            _add_fld(total_field)
+    else:  # "page-of-total"
+        if label:
+            _add_txt(f"{label} ")
+        _add_fld("PAGE")
+        if show_total_pages:
+            _add_txt(" / ")
+            _add_fld(total_field)
+
+
+def _populate_hf_line(
+    paragraph,
+    left_text: str,
+    right_text: str,
+    pn_slot: Optional[str],
+    preset: ReportPreset,
+    printable_cm: float,
+    is_header: bool,
+    use_section_pages: bool,
+    show_total_pages: bool,
+) -> None:
+    """Điền nội dung văn bản (trái/phải) và/hoặc số trang (trái/giữa/phải) vào một dòng Header/Footer."""
+    color_muted = preset.colors.muted
+    has_left_txt = bool(left_text)
+    has_right_txt = bool(right_text)
+
+    def _add_label_text(txt: str) -> None:
+        r = paragraph.add_run(txt)
+        set_run_font(r, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+
+    if not has_left_txt and not has_right_txt and pn_slot is not None:
+        _reset_hf_tab_stops(paragraph, printable_cm, include_center=False, include_right=False)
+        align_map = {
+            "left": WD_ALIGN_PARAGRAPH.LEFT,
+            "center": WD_ALIGN_PARAGRAPH.CENTER,
+            "right": WD_ALIGN_PARAGRAPH.RIGHT,
+        }
+        paragraph.alignment = align_map.get(pn_slot, WD_ALIGN_PARAGRAPH.RIGHT)
+        _append_page_number_runs(
+            paragraph,
+            preset,
+            use_section_pages=use_section_pages,
+            show_total_pages=show_total_pages,
+        )
+    else:
+        has_center_slot = pn_slot == "center"
+        has_right_slot = has_right_txt or pn_slot == "right"
+        _reset_hf_tab_stops(
+            paragraph,
+            printable_cm,
+            include_center=has_center_slot,
+            include_right=has_right_slot,
+        )
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+        if has_left_txt:
+            _add_label_text(left_text)
+        if pn_slot == "left":
+            if has_left_txt:
+                _add_label_text(" · ")
+            _append_page_number_runs(
+                paragraph,
+                preset,
+                use_section_pages=use_section_pages,
+                show_total_pages=show_total_pages,
+            )
+
+        if has_center_slot:
+            _add_label_text("\t")
+            _append_page_number_runs(
+                paragraph,
+                preset,
+                use_section_pages=use_section_pages,
+                show_total_pages=show_total_pages,
+            )
+
+        if has_right_slot:
+            _add_label_text("\t")
+            if has_right_txt:
+                _add_label_text(right_text)
+            if pn_slot == "right":
+                if has_right_txt:
+                    _add_label_text(" · ")
+                _append_page_number_runs(
+                    paragraph,
+                    preset,
+                    use_section_pages=use_section_pages,
+                    show_total_pages=show_total_pages,
+                )
+
+    if is_header and (has_left_txt or has_right_txt):
+        set_paragraph_bottom_border(paragraph, preset.colors.border, sz="4", space="3")
+
+
 def setup_header_footer(
     section,
     preset: ReportPreset,
@@ -624,15 +796,20 @@ def setup_header_footer(
     clear_header: bool = False,
     clear_footer: bool = False,
     show_total_pages: bool = True,
+    header_pn_slot: Optional[str] = None,
+    footer_pn_slot: Optional[str] = "right",
+    clear_first_page_header: Optional[bool] = None,
+    clear_first_page_footer: Optional[bool] = None,
 ) -> None:
-    """Thiết lập Header (có đường kẻ mảnh) và Footer (Trang X / Y hoặc Trang X) cho section."""
+    """Thiết lập Header và Footer (hỗ trợ cả văn bản trái/phải lẫn 6 vị trí đánh số trang)."""
     section.different_first_page_header_footer = different_first_page
     if different_first_page:
-        _clear_header_or_footer_content(section.first_page_header)
-        _clear_header_or_footer_content(section.first_page_footer)
+        if different_first_page if clear_first_page_header is None else clear_first_page_header:
+            _clear_header_or_footer_content(section.first_page_header)
+        if different_first_page if clear_first_page_footer is None else clear_first_page_footer:
+            _clear_header_or_footer_content(section.first_page_footer)
 
     printable_cm = section_printable_cm if section_printable_cm is not None else preset.printable_width_cm
-    color_muted = preset.colors.muted
 
     # Header
     header = section.header
@@ -640,23 +817,27 @@ def setup_header_footer(
         if clear_header:
             header.is_linked_to_previous = False
             _clear_header_or_footer_content(header)
+            if not different_first_page and section.first_page_header is not None:
+                section.first_page_header.is_linked_to_previous = False
+                _clear_header_or_footer_content(section.first_page_header)
     else:
         header.is_linked_to_previous = False
         _clear_header_or_footer_content(header)
         hp = header.paragraphs[0]
         hp.paragraph_format.space_before = Pt(0)
         hp.paragraph_format.space_after = Pt(4)
-        _reset_hf_tab_stops(hp, printable_cm)
-
-        if header_left or header_right:
-            hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            if header_left:
-                r_hl = hp.add_run(header_left)
-                set_run_font(r_hl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-            if header_right:
-                r_tab = hp.add_run("\t" + header_right)
-                set_run_font(r_tab, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-            set_paragraph_bottom_border(hp, preset.colors.border, sz="4", space="3")
+        if header_left or header_right or header_pn_slot is not None:
+            _populate_hf_line(
+                hp,
+                left_text=header_left,
+                right_text=header_right,
+                pn_slot=header_pn_slot,
+                preset=preset,
+                printable_cm=printable_cm,
+                is_header=True,
+                use_section_pages=use_section_pages,
+                show_total_pages=show_total_pages,
+            )
 
     # Footer
     footer = section.footer
@@ -664,29 +845,27 @@ def setup_header_footer(
         if clear_footer:
             footer.is_linked_to_previous = False
             _clear_header_or_footer_content(footer)
+            if not different_first_page and section.first_page_footer is not None:
+                section.first_page_footer.is_linked_to_previous = False
+                _clear_header_or_footer_content(section.first_page_footer)
     else:
         footer.is_linked_to_previous = False
         _clear_header_or_footer_content(footer)
         fp = footer.paragraphs[0]
         fp.paragraph_format.space_before = Pt(4)
         fp.paragraph_format.space_after = Pt(0)
-        _reset_hf_tab_stops(fp, printable_cm)
-        fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
-        if footer_left:
-            r_fl = fp.add_run(footer_left + "\t")
-            set_run_font(r_fl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        else:
-            fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-
-        r_lbl = fp.add_run(f"{preset.page_number_label} ")
-        set_run_font(r_lbl, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        add_field(fp, "PAGE", preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-        if show_total_pages:
-            r_slash = fp.add_run(" / ")
-            set_run_font(r_slash, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
-            total_field = "SECTIONPAGES" if use_section_pages else "NUMPAGES"
-            add_field(fp, total_field, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        if footer_left or footer_pn_slot is not None:
+            _populate_hf_line(
+                fp,
+                left_text=footer_left,
+                right_text="",
+                pn_slot=footer_pn_slot,
+                preset=preset,
+                printable_cm=printable_cm,
+                is_header=False,
+                use_section_pages=use_section_pages,
+                show_total_pages=show_total_pages,
+            )
 
 
 def set_cell_background(cell, fill_hex: str) -> None:

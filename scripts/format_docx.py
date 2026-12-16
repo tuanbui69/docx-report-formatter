@@ -3,19 +3,21 @@ format_docx.py
 ==============
 Công cụ chuẩn hóa định dạng toàn diện cho tài liệu Microsoft Word (.docx) có sẵn
 theo nguyên tắc chỉ định dạng, không sửa đổi nội dung văn bản gốc:
-- Khổ giấy A4, lề chuẩn (giữ nguyên hướng trang Ngang nếu có)
+- Khổ giấy A4, lề chuẩn vn-standard (giữ nguyên hướng trang Ngang nếu có)
 - Đồng bộ font chữ Unicode 4 vùng (ascii, hAnsi, cs, eastAsia), xóa theme font ẩn
 - Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/>, tự tạo Style nếu file gốc thiếu)
 - Bảo vệ trang bìa (Title/Subtitle, khung viền offsetFrom='page', neo ngày tháng cuối bìa) và danh sách
 - Hỗ trợ bảng màu học thuật Navy (#002060) hoặc chế độ đơn sắc (--monochrome)
 - Chuẩn hóa bảng dữ liệu khớp bề rộng vùng in của từng section (tblHeader, cantSplit)
 - Co giãn ảnh tràn lề giữ tỷ lệ, tách ngắt dòng mềm (\\n / <w:br/>) trong đoạn căn đều
-- Giữ nguyên Header/Footer có sẵn, đánh số trang thông minh và hỗ trợ xuất PDF (--pdf)
-- Tự động kiểm tra cấu trúc (audit) sau khi xuất file và dự phòng Python thuần khi thiếu python-docx
+- Giữ nguyên Header/Footer tùy chỉnh có sẵn, đánh số trang linh hoạt (--page-number-style vn-footer|nd30|thesis,
+  6 vị trí, 5 định dạng, La Mã tiền nội dung, --page-start-section) và hỗ trợ xuất PDF (--pdf)
+- Tự động kiểm tra cấu trúc (audit) sau khi xuất file và dự phòng Python thuần đầy đủ (stdlib_fallback.py)
 
 Cách dùng:
     python3 format_docx.py tai_lieu.docx --inspect
     python3 format_docx.py tai_lieu.docx -o tai_lieu_formatted.docx --preset vn-standard
+    python3 format_docx.py tai_lieu.docx --page-number-style nd30
 """
 
 import argparse
@@ -33,9 +35,14 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from report_presets import (
+    PAGE_NUMBER_FORMATS,
+    PAGE_NUMBER_POSITIONS,
+    PAGE_NUMBER_STYLES,
     ReportPreset,
     apply_preset_overrides,
     compute_cover_section_margins_cm,
+    compute_section_page_plans,
+    detect_single_section_cover,
     get_preset,
     is_cover_location_date,
     is_grayscale_hex,
@@ -58,7 +65,9 @@ try:
         enable_update_fields_on_open,
         extract_pg_border_info,
         format_data_table,
+        get_section_pg_num_type,
         hf_part_has_content,
+        inspect_hf_part,
         is_borderless_layout_table,
         neutralize_element_colors_to_mono,
         remove_paragraph_bottom_border,
@@ -67,6 +76,7 @@ try:
         set_paragraph_bottom_border,
         set_paragraph_bottom_frame,
         set_run_font,
+        set_section_pg_num_type,
         set_table_fixed_widths,
         setup_header_footer,
         sync_existing_header_footer_fonts,
@@ -525,11 +535,12 @@ def inspect_docx(docx_path: str, engine: str = "auto") -> Dict[str, Any]:
     has_any_header = False
     has_any_footer = False
     for idx, sec in enumerate(doc.sections):
-        h_txt = " ".join(p.text.strip() for p in sec.header.paragraphs if p.text.strip())
-        f_txt = " ".join(p.text.strip() for p in sec.footer.paragraphs if p.text.strip())
-        if h_txt:
+        hdr_state, hdr_has_pn, h_txt = inspect_hf_part(sec.header)
+        ftr_state, ftr_has_pn, f_txt = inspect_hf_part(sec.footer)
+        pg_fmt, pg_start = get_section_pg_num_type(sec)
+        if hdr_state != "empty":
             has_any_header = True
-        if f_txt:
+        if ftr_state != "empty":
             has_any_footer = True
         base_info = audit["sections"][idx] if idx < len(audit["sections"]) else {}
         sec_details.append({
@@ -541,6 +552,11 @@ def inspect_docx(docx_path: str, engine: str = "auto") -> Dict[str, Any]:
                 "right": round((sec.right_margin or 0) * 2.54 / 914400.0, 2),
             },
             "has_pg_borders": sec._sectPr.find(qn("w:pgBorders")) is not None,
+            "different_first_page": bool(sec.different_first_page_header_footer),
+            "pg_num_type": {"fmt": pg_fmt, "start": pg_start} if (pg_fmt or pg_start is not None) else None,
+            "header_state": hdr_state,
+            "footer_state": ftr_state,
+            "has_page_number_field": bool(hdr_has_pn or ftr_has_pn),
             "header_preview": h_txt[:80],
             "footer_preview": f_txt[:80],
         })
@@ -583,6 +599,7 @@ def reformat_docx(
     no_footer: bool = False,
     preserve_orientation: bool = True,
     engine: str = "auto",
+    force_page_numbers: bool = False,
 ) -> Dict[str, Any]:
     """Chuẩn hóa định dạng cho một file .docx có sẵn và trả về thống kê + audit."""
     in_abs = _resolve_input_path(input_path)
@@ -610,9 +627,15 @@ def reformat_docx(
             header_left=header_left,
             header_right=header_right,
             footer_left=footer_left,
+            skip_first_page_hf=skip_first_page_hf,
+            force_page_numbers=force_page_numbers,
         )
 
     doc = docx.Document(in_abs)
+    if preset.page_start_section is not None and preset.page_start_section >= len(doc.sections):
+        raise ValueError(
+            f"--page-start-section {preset.page_start_section} vượt quá số section hiện có (0..{len(doc.sections) - 1})."
+        )
 
     # 1. Chuẩn hóa Page Setup (giữ hướng trang Ngang) & Styles (tự tạo nếu thiếu)
     sec_printable_widths = [
@@ -658,6 +681,31 @@ def reformat_docx(
 
     # Cập nhật mapping đoạn văn & bảng về section sau khi tách
     p_sec_map, tbl_sec_map = _map_elements_to_sections(doc)
+
+    # Thu thập tín hiệu trang bìa cho tài liệu 1 section (trước khi chỉnh sửa run font)
+    single_section_has_cover = False
+    if len(doc.sections) == 1:
+        has_pg_bdr0 = doc.sections[0]._sectPr.find(qn("w:pgBorders")) is not None
+        para_signals = []
+        for p in doc.paragraphs:
+            sname_p = (p.style.name if p.style else "").strip().lower()
+            is_title_p = sname_p in ("title", "subtitle", "tiêu đề", "phụ đề")
+            is_centered_p = p.alignment == WD_ALIGN_PARAGRAPH.CENTER
+            sizes = [r.font.size.pt for r in p.runs if r.font.size is not None]
+            max_pt_p = max(sizes) if sizes else None
+            br_before_p = bool(p.paragraph_format.page_break_before)
+            br_inside_p = any(
+                br.get(qn("w:type")) == "page"
+                for br in p._p.findall(".//" + qn("w:br"))
+            )
+            para_signals.append((p.text, is_title_p, is_centered_p, max_pt_p, br_before_p, br_inside_p))
+        single_section_has_cover = detect_single_section_cover(has_pg_bdr0, para_signals)
+
+    section_h1s: List[List[str]] = [[] for _ in doc.sections]
+    section_has_toc: List[bool] = [False for _ in doc.sections]
+    sec0_has_title_style = False
+    sec0_has_h1 = False
+    sec0_non_empty_count = 0
 
     # Xác định section 0 có phải trang bìa riêng cần bảo vệ không
     cover_section_active = False
@@ -736,6 +784,11 @@ def reformat_docx(
             continue
 
         if _paragraph_has_field(p):
+            for instr in p._p.findall(".//" + qn("w:instrText")):
+                if "TOC" in (instr.text or "").upper():
+                    if 0 <= sec_idx < len(section_has_toc):
+                        section_has_toc[sec_idx] = True
+                    break
             for r in p.runs:
                 if not _is_mono_run(r):
                     set_run_font(r, preset.font_body)
@@ -747,6 +800,12 @@ def reformat_docx(
 
         sname = (p.style.name if p.style else "").strip().lower()
         is_title_style = sname in ("title", "subtitle", "tiêu đề", "phụ đề")
+        if sec_idx == 0:
+            sec0_non_empty_count += 1
+            if is_title_style:
+                sec0_has_title_style = True
+            elif sname in ("heading 1", "tiêu đề 1") or (detect_headings and _detect_heading_level(p) == 1):
+                sec0_has_h1 = True
         in_cover_sec = cover_section_active and sec_idx == 0
 
         # Kiểm tra Heading (bảo vệ Title/Subtitle và trang bìa)
@@ -762,6 +821,8 @@ def reformat_docx(
                     h_level = 3
 
         if h_level in (1, 2, 3):
+            if h_level == 1 and 0 <= sec_idx < len(section_h1s):
+                section_h1s[sec_idx].append(text)
             orig_style = sname
             target_style_name = f"Heading {h_level}"
             if orig_style != target_style_name.lower():
@@ -920,145 +981,108 @@ def reformat_docx(
                         stats["images_resized"] += _clamp_paragraph_images(cp, sec_printable * 0.9)
         stats["tables_formatted"] += 1
 
-    # 5. Thiết lập Header & Footer (bảo toàn nội dung gốc, không tự ý thêm/ghi đè chữ trừ khi được chỉ định)
+    # 5. Thiết lập Header, Footer & Đánh số trang
     eff_header_mode = (header_mode or "auto").strip().lower()
+    eff_header_left = (header_left or "")[:60]
+    eff_header_right = header_right or ""
+    eff_footer_left = footer_left or ""
+
     if eff_header_mode == "keep":
+        if preset.page_number_explicit or force_page_numbers:
+            stats["warnings"].append(
+                "Đang dùng --header-mode keep (--keep-hf): giữ nguyên Header/Footer gốc và bỏ qua cấu hình đánh số trang mới."
+            )
         for sec in doc.sections:
             sync_existing_header_footer_fonts(sec, preset)
     else:
-        clr_header = (eff_header_mode == "none") or no_header
-        clr_footer = (eff_header_mode == "none") or no_footer
-        explicit_hdr = (header_left is not None) or (header_right is not None)
-        explicit_ftr = footer_left is not None
+        # Chụp nhanh trạng thái Header/Footer và pgNumType gốc của từng section trước khi sửa
+        orig_hdr_states: List[str] = []
+        orig_ftr_states: List[str] = []
+        orig_fp_hdr_states: List[str] = []
+        orig_fp_ftr_states: List[str] = []
+        orig_sec_diff_first: List[bool] = []
+        orig_sec_has_pg_borders: List[bool] = []
+        orig_pg_fmts: List[Optional[str]] = []
+        orig_pg_starts: List[Optional[int]] = []
 
-        eff_header_left = (header_left or "")[:60]
-        eff_header_right = header_right or ""
-        eff_footer_left = footer_left or ""
+        for s in doc.sections:
+            h_st, _, _ = inspect_hf_part(s.header)
+            f_st, _, _ = inspect_hf_part(s.footer)
+            diff_orig = bool(s.different_first_page_header_footer)
+            fp_h_st = inspect_hf_part(s.first_page_header)[0] if diff_orig else "empty"
+            fp_f_st = inspect_hf_part(s.first_page_footer)[0] if diff_orig else "empty"
+            pg_fmt, pg_start = get_section_pg_num_type(s)
+            orig_hdr_states.append(h_st)
+            orig_ftr_states.append(f_st)
+            orig_fp_hdr_states.append(fp_h_st)
+            orig_fp_ftr_states.append(fp_f_st)
+            orig_sec_diff_first.append(diff_orig)
+            orig_sec_has_pg_borders.append(s._sectPr.find(qn("w:pgBorders")) is not None)
+            orig_pg_fmts.append(pg_fmt)
+            orig_pg_starts.append(pg_start)
 
-        numbered_start_idx: Optional[int] = None
-        for i, s in enumerate(doc.sections):
-            if i == 0:
-                continue
-            pg_nt = s._sectPr.find(qn("w:pgNumType"))
-            if pg_nt is not None and pg_nt.get(qn("w:start")) == "1":
-                numbered_start_idx = i
-                break
-
-        # Chụp nhanh trạng thái Header/Footer gốc của từng section trước khi sửa bất kỳ section nào
-        # (tránh việc section sau đang link_to_previous đọc nhầm số trang vừa chèn ở section trước).
-        orig_sec_has_hdr = [hf_part_has_content(s.header) for s in doc.sections]
-        orig_sec_has_ftr = [hf_part_has_content(s.footer) for s in doc.sections]
-        orig_sec_has_fp_hdr = [
-            s.different_first_page_header_footer and hf_part_has_content(s.first_page_header)
-            for s in doc.sections
-        ]
-        orig_sec_has_fp_ftr = [
-            s.different_first_page_header_footer and hf_part_has_content(s.first_page_footer)
-            for s in doc.sections
-        ]
+        plans, plan_warnings = compute_section_page_plans(
+            num_sections=len(doc.sections),
+            preset=preset,
+            header_mode=eff_header_mode,
+            no_header=no_header,
+            no_footer=no_footer,
+            header_left=header_left,
+            header_right=header_right,
+            footer_left=footer_left,
+            skip_first_page_hf=skip_first_page_hf,
+            force_page_numbers=force_page_numbers,
+            cover_section_active=cover_section_active,
+            single_section_has_cover=single_section_has_cover,
+            sec0_has_title_style=sec0_has_title_style,
+            sec0_has_h1=sec0_has_h1,
+            sec0_non_empty_count=sec0_non_empty_count,
+            orig_sec_diff_first=orig_sec_diff_first,
+            orig_sec_has_pg_borders=orig_sec_has_pg_borders,
+            orig_hdr_states=orig_hdr_states,
+            orig_ftr_states=orig_ftr_states,
+            orig_fp_hdr_states=orig_fp_hdr_states,
+            orig_fp_ftr_states=orig_fp_ftr_states,
+            orig_pg_starts=orig_pg_starts,
+            orig_pg_fmts=orig_pg_fmts,
+            section_h1s=section_h1s,
+            section_has_toc=section_has_toc,
+        )
+        stats["warnings"].extend(plan_warnings)
 
         for idx, sec in enumerate(doc.sections):
+            plan = plans[idx]
             sec_printable = sec_printable_widths[idx] if idx < len(sec_printable_widths) else default_printable
-            if skip_first_page_hf == "always":
-                diff_first = idx == 0
-            elif skip_first_page_hf == "never":
-                diff_first = False
-            else:
-                diff_first = (idx == 0) and (
-                    sec.different_first_page_header_footer or len(doc.sections) > 1
-                )
+            if plan.pg_num_fmt is not None or plan.pg_num_start is not None:
+                set_section_pg_num_type(sec, fmt=plan.pg_num_fmt, start=plan.pg_num_start)
 
-            if numbered_start_idx is not None and idx < numbered_start_idx:
-                hdr_has_txt = orig_sec_has_hdr[idx] or orig_sec_has_fp_hdr[idx]
-                ftr_has_txt = orig_sec_has_ftr[idx] or orig_sec_has_fp_ftr[idx]
-                do_clr_fm_hdr = clr_header or not hdr_has_txt
-                do_clr_fm_ftr = clr_footer or not ftr_has_txt
-                clear_section_header_footer(
-                    sec,
-                    clear_header=do_clr_fm_hdr,
-                    clear_footer=do_clr_fm_ftr,
-                )
-                if not do_clr_fm_hdr or not do_clr_fm_ftr:
-                    sync_existing_header_footer_fonts(
-                        sec,
-                        preset,
-                        sync_header=not do_clr_fm_hdr,
-                        sync_footer=not do_clr_fm_ftr,
-                    )
-                continue
-
-            has_pg_border = sec._sectPr.find(qn("w:pgBorders")) is not None
-            sec_hf_empty = (
-                not orig_sec_has_hdr[idx]
-                and not orig_sec_has_ftr[idx]
-            )
-            if idx == 0 and len(doc.sections) > 1 and (has_pg_border or sec_hf_empty) and eff_header_mode != "none":
-                sec.different_first_page_header_footer = True
-                sync_existing_header_footer_fonts(sec, preset)
-                continue
-
-            has_existing_hdr = orig_sec_has_hdr[idx]
-            has_existing_ftr = orig_sec_has_ftr[idx]
-
-            if clr_header:
-                inc_hdr = False
-                do_clr_hdr = True
-            elif explicit_hdr:
-                inc_hdr = bool(eff_header_left or eff_header_right)
-                do_clr_hdr = not inc_hdr
-            elif has_existing_hdr:
-                inc_hdr = False
-                do_clr_hdr = False
+            if plan.header_action == "keep":
                 sync_existing_header_footer_fonts(sec, preset, sync_header=True, sync_footer=False)
-            else:
-                inc_hdr = False
-                do_clr_hdr = False
-
-            if clr_footer:
-                inc_ftr = False
-                do_clr_ftr = True
-            elif explicit_ftr:
-                inc_ftr = True
-                do_clr_ftr = False
-            elif has_existing_ftr:
-                inc_ftr = False
-                do_clr_ftr = False
+            if plan.footer_action == "keep":
                 sync_existing_header_footer_fonts(sec, preset, sync_header=False, sync_footer=True)
-            else:
-                inc_ftr = eff_header_mode != "none"
-                do_clr_ftr = False
 
-            pg_num_type = sec._sectPr.find(qn("w:pgNumType"))
-            starts_at_one = idx > 0 and pg_num_type is not None and pg_num_type.get(qn("w:start")) == "1"
-            if numbered_start_idx is not None:
-                has_later_sections = any(
-                    (
-                        (doc.sections[j]._sectPr.find(qn("w:pgNumType")) is None)
-                        or (doc.sections[j]._sectPr.find(qn("w:pgNumType")).get(qn("w:start")) != "1")
-                    )
-                    for j in range(numbered_start_idx + 1, len(doc.sections))
+            if plan.header_action == "clear" and plan.footer_action == "clear" and not plan.different_first_page:
+                clear_section_header_footer(sec, clear_header=True, clear_footer=True)
+            else:
+                setup_header_footer(
+                    sec,
+                    preset,
+                    header_left=eff_header_left,
+                    header_right=eff_header_right,
+                    footer_left=eff_footer_left,
+                    different_first_page=plan.different_first_page,
+                    use_section_pages=plan.use_section_pages,
+                    section_printable_cm=sec_printable,
+                    include_header=(plan.header_action == "write"),
+                    include_footer=(plan.footer_action == "write"),
+                    clear_header=(plan.header_action == "clear"),
+                    clear_footer=(plan.footer_action == "clear"),
+                    show_total_pages=plan.show_total_pages,
+                    header_pn_slot=plan.header_pn_slot,
+                    footer_pn_slot=plan.footer_pn_slot,
+                    clear_first_page_header=plan.clear_first_page_header,
+                    clear_first_page_footer=plan.clear_first_page_footer,
                 )
-                use_sec_pages = starts_at_one and not has_later_sections
-                show_total = not has_later_sections
-            else:
-                use_sec_pages = starts_at_one
-                show_total = True
-
-            setup_header_footer(
-                sec,
-                preset,
-                header_left=eff_header_left,
-                header_right=eff_header_right,
-                footer_left=eff_footer_left,
-                different_first_page=diff_first,
-                use_section_pages=use_sec_pages,
-                section_printable_cm=sec_printable,
-                include_header=inc_hdr,
-                include_footer=inc_ftr,
-                clear_header=do_clr_hdr,
-                clear_footer=do_clr_ftr,
-                show_total_pages=show_total,
-            )
 
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     doc.save(out_abs)
@@ -1215,6 +1239,37 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Ẩn Header/Footer trên trang đầu tiên (trang bìa)",
     )
 
+    # Tùy biến đánh số trang
+    parser.add_argument(
+        "--page-number-style",
+        choices=list(PAGE_NUMBER_STYLES),
+        default=None,
+        help="Mẫu đánh số trang nhanh: vn-footer (mặc định), nd30 (Header giữa 13pt, ẩn trang 1), thesis (Footer giữa 12pt + La Mã tiền nội dung)",
+    )
+    parser.add_argument(
+        "--page-number-pos",
+        choices=list(PAGE_NUMBER_POSITIONS),
+        default=None,
+        help="Vị trí đặt số trang: footer-right|footer-center|footer-left|header-center|header-right|header-left|none",
+    )
+    parser.add_argument(
+        "--page-number-format",
+        choices=list(PAGE_NUMBER_FORMATS),
+        default=None,
+        help="Định dạng hiển thị số trang: page-of-total (Trang X / Y), page (Trang X), number (X), x-of-y (X / Y), dash (- X -)",
+    )
+    parser.add_argument("--page-number-label", default=None, help="Nhãn đứng trước số trang (mặc định 'Trang', VD 'Page')")
+    parser.add_argument("--page-number-size", type=float, default=None, help="Cỡ chữ số trang (pt)")
+    pn_italic_grp = parser.add_mutually_exclusive_group()
+    pn_italic_grp.add_argument("--page-number-italic", dest="page_number_italic", action="store_true", default=None, help="In nghiêng số trang")
+    pn_italic_grp.add_argument("--no-page-number-italic", dest="page_number_italic", action="store_false", help="Số trang chữ đứng (không nghiêng)")
+    fm_roman_grp = parser.add_mutually_exclusive_group()
+    fm_roman_grp.add_argument("--frontmatter-roman", dest="frontmatter_roman", action="store_true", default=None, help="Đánh số La Mã thường (i, ii, iii) cho phần tiền nội dung")
+    fm_roman_grp.add_argument("--no-frontmatter-roman", dest="frontmatter_roman", action="store_false", help="Giữ trống phần tiền nội dung thay vì đánh số La Mã")
+    parser.add_argument("--page-start-section", type=int, default=None, help="Chỉ số section (0-based khớp --inspect) bắt đầu đánh số Ả Rập từ 1")
+    parser.add_argument("--no-page-numbers", action="store_true", help="Tắt đánh số trang (tương đương --page-number-pos none)")
+    parser.add_argument("--force-page-numbers", action="store_true", help="Ép ghi số trang vào vùng đích ngay cả khi đã có chữ tùy chỉnh")
+
     # Tùy chọn xuất PDF kiểm tra
     parser.add_argument("--pdf", nargs="?", const="", default=None, help="Xuất thêm PDF kiểm chứng (nếu có Word COM hoặc LibreOffice)")
     parser.add_argument("--no-update-docx", action="store_true", help="Không lưu lại bản .docx sau khi Word COM cập nhật TOC")
@@ -1247,6 +1302,15 @@ def main(argv: Optional[List[str]] = None) -> None:
         h1_uppercase=args.h1_uppercase,
         h1_border=args.h1_border,
         monochrome=args.monochrome,
+        page_number_style=args.page_number_style,
+        page_number_pos=args.page_number_pos,
+        page_number_format=args.page_number_format,
+        page_number_label=args.page_number_label,
+        page_number_size=args.page_number_size,
+        page_number_italic=args.page_number_italic,
+        frontmatter_roman=args.frontmatter_roman,
+        page_start_section=args.page_start_section,
+        no_page_numbers=args.no_page_numbers,
     )
     eff_header_mode = "keep" if args.keep_hf else args.header_mode
 
@@ -1265,6 +1329,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         no_header=args.no_header,
         no_footer=args.no_footer,
         engine=args.engine,
+        force_page_numbers=args.force_page_numbers,
     )
 
     print("OK: Định dạng tài liệu hoàn tất:")

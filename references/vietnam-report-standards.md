@@ -20,7 +20,7 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 | **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` *(đơn sắc: `#1F1F1F`)* |
 | **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` *(đơn sắc: `#1F1F1F`)* |
 | **Bảng dữ liệu** | `11.5 pt`, Header nền `#E8EEF5`, chữ `#002060` Bold, xen kẽ `#F8FAFC`, viền `#A6B1C2` *(đơn sắc: nền `#F2F2F2`, chữ `#1F1F1F`, tắt xen kẽ, viền `#8C8C8C`)* |
-| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, giữ nguyên nội dung cũ nếu có và đánh số `Trang X / Y` khi Footer trống (tôn trọng section đặt `w:pgNumType w:start="1"`) |
+| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, giữ nguyên nội dung tùy chỉnh cũ nếu có và đánh số `Trang X / Y` khi Footer trống (hỗ trợ `--page-number-style nd30|thesis`, 6 vị trí Header/Footer, 5 định dạng số trang và tiền nội dung La Mã) |
 
 ---
 
@@ -38,10 +38,11 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 3. **Bảo toàn trang Ngang (Landscape), Danh sách & Đánh số trang:**
    - Section đặt khổ Ngang được giữ nguyên hướng Ngang (`29.7 x 21.0 cm`) và tính bề rộng vùng in riêng cho bảng/ảnh thuộc section đó.
    - Đoạn danh sách đánh số hoặc bullet (`w:numPr`), style list và mục gõ tay dạng `[1] ...` hoặc `•`/`-` không bị gán đè `first_line_indent`.
-   - Khi tài liệu có section nội dung đặt bắt đầu lại số trang (`w:pgNumType w:start="1"`), các section tiền nội dung (bìa, lời cảm ơn, mục lục) giữ nguyên Header/Footer trống nếu chưa có sẵn chữ.
+   - Khi tài liệu có section nội dung đặt bắt đầu lại số trang (`w:pgNumType w:start="1"`) hoặc dùng `--page-start-section`, các section tiền nội dung giữ trống (hoặc đánh số La Mã `i, ii, iii` khi bật `--frontmatter-roman` / `--page-number-style thesis`), và bỏ `/ Y` nếu phần nội dung kéo dài qua nhiều section phía sau.
+   - Với `--page-number-style nd30` (Nghị định 30/2020/NĐ-CP), số trang Ả Rập `13.0 pt` đứng được đặt căn giữa ở Header (không kẻ dưới Header, không chèn trùng xuống Footer) và tự ẩn trang 1 kể cả với file 1 section; chế độ `auto` cũng tự ẩn trang 1 ở file 1 section nếu phát hiện trang bìa + ngắt trang.
 4. **Bảng biểu & Hình ảnh:**
    - Bảng dữ liệu đặt `w:tblLayout="fixed"`, `w:tblW` khớp vùng in section, lặp hàng tiêu đề `w:tblHeader`, chống cắt hàng `w:cantSplit`; bảng dàn trang không viền (Quốc hiệu, Chữ ký) và hộp 1x1 được giữ nguyên.
    - Ảnh tràn lề tự thu nhỏ giữ đúng tỷ lệ, căn giữa; chú thích `Bảng X.` phía trên bảng bật `keep_with_next`.
 5. **Tùy biến linh hoạt qua CLI:**
    - Khi áp dụng `--size`, các cỡ chữ `Heading 1–3`, bảng và chú thích được dịch chuyển tương ứng để bảo toàn phân cấp thị giác.
-   - Hỗ trợ ghi đè `--font`, `--font-body`, `--font-heading`, `--font-mono`, `--margins`, `--line-spacing`, `--space-after`, `--align`, `--indent`, `--h1-uppercase`/`--no-h1-uppercase`, `--h1-border`/`--no-h1-border`, `--monochrome`, `--header-mode`, `--keep-hf`, `--no-header`, `--no-footer`, `--header-left`, `--header-right`, `--footer-left`, `--skip-first-page-hf`, `--engine`, `--in-place`, `--pdf`.
+   - Hỗ trợ ghi đè `--font`, `--font-body`, `--font-heading`, `--font-mono`, `--margins`, `--line-spacing`, `--space-after`, `--align`, `--indent`, `--h1-uppercase`/`--no-h1-uppercase`, `--h1-border`/`--no-h1-border`, `--monochrome`, `--header-mode`, `--keep-hf`, `--no-header`, `--no-footer`, `--header-left`, `--header-right`, `--footer-left`, `--skip-first-page-hf`, `--page-number-style`, `--page-number-pos`, `--page-number-format`, `--page-number-label`, `--page-number-size`, `--page-number-italic`/`--no-page-number-italic`, `--frontmatter-roman`/`--no-frontmatter-roman`, `--page-start-section`, `--no-page-numbers`, `--force-page-numbers`, `--engine`, `--in-place`, `--pdf`.

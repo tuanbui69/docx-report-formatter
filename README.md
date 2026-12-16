@@ -6,7 +6,7 @@ Bộ skill và công cụ Python chuyên **chuẩn hóa và định dạng lại
 
 ## 1. Tính năng chính
 
-- **Phân tích cấu trúc nhanh (`--inspect`):** Đọc số section, hướng trang (`portrait`/`landscape`), lề trang, khung viền trang, font chữ đang dùng, số Heading hiện có & Heading gõ tay nhận diện được, số bảng/ảnh, trạng thái Header/Footer và phát hiện các lỗi tràn lề, thiếu Style hoặc lỗi giãn chữ (`\n` trong `JUSTIFY`).
+- **Phân tích cấu trúc nhanh (`--inspect`):** Đọc số section, hướng trang (`portrait`/`landscape`), lề trang, khung viền trang, trạng thái đánh số trang (`pg_num_type`, `different_first_page`, `header_state`, `footer_state`, `has_page_number_field`), font chữ đang dùng, số Heading hiện có & Heading gõ tay nhận diện được, số bảng/ảnh, và phát hiện các lỗi tràn lề, thiếu Style hoặc lỗi giãn chữ (`\n` trong `JUSTIFY`).
 - **Chuẩn hóa toàn diện file `.docx` có sẵn ([format_docx.py](./scripts/format_docx.py)):**
   - **Formatting-Only Invariant (Chỉ định dạng, không sửa nội dung):** Tuyệt đối không thay đổi ký tự văn bản gốc, không xóa đoạn/dòng trống có sẵn và không tự thêm hay bịa nội dung vào Header/Footer. Heading 1 dùng thuộc tính hiển thị OOXML `<w:caps/>` (áp dụng cả cho run, style `Heading 1` và `TOC 1` khi có Mục lục) thay cho `.upper()`.
   - **Xuất file an toàn:** Mặc định lưu sang file mới (`<ten>_formatted.docx`) để giữ nguyên bản gốc; tự chuyển sang `/mnt/user-data/outputs/` nếu thư mục upload chỉ đọc trên AI Web; hỗ trợ `--in-place` khi muốn ghi đè.
@@ -15,8 +15,8 @@ Bộ skill và công cụ Python chuyên **chuẩn hóa và định dạng lại
   - **Typography, Văn xuôi & Danh sách:** Đồng bộ đủ 4 vùng font Unicode (`ascii`, `hAnsi`, `cs`, `eastAsia`) và xóa theme font ẩn; giữ nguyên font monospace (`Consolas`) cho mã nguồn; căn đều `JUSTIFY`, thụt đầu dòng `1.0 cm` cho văn xuôi mới nhưng bảo toàn danh sách Word (`w:numPr`), style list, đoạn căn giữa/phải và mục gõ tay (`[1] ...`, `•`, `-`); tự tách ngắt dòng mềm (`\n`, `<w:br/>`) trong đoạn `JUSTIFY`.
   - **Chế độ Navy & Đơn sắc (`--monochrome`):** Mặc định áp dụng bảng màu Navy học thuật (`#002060`); hỗ trợ `--monochrome` để chuyển toàn bộ tài liệu (tiêu đề, bảng biểu, đường viền, khung trang, nền shading) sang đen trắng đơn sắc trang nhã.
   - **Style Heading, Bảng & Ảnh:** Tự tạo Style `Heading 1/2/3` kèm `<w:outlineLvl>` nếu file nguồn thiếu (Google Docs, WPS, LibreOffice, PDF→Word) và nâng cấp tiêu đề gõ tay in đậm; định dạng bảng dữ liệu khớp bề rộng vùng in của từng section (`tblLayout="fixed"`, `tblHeader`, `cantSplit`, căn lề cột `STT`/số), bảo toàn bảng dàn trang không viền & hộp `1×1`, và thu nhỏ ảnh tràn lề giữ đúng tỷ lệ.
-  - **Header/Footer, Audit & Xuất PDF:** Ở chế độ `auto`, giữ nguyên nội dung Header/Footer có sẵn, chỉ đánh số `Trang X / Y` khi Footer trống và tôn trọng đánh số lại từ `1` (`w:pgNumType w:start="1"`) ở section nội dung chính; tự động chạy kiểm tra cấu trúc (`audit`) sau khi lưu và hỗ trợ xuất PDF (`--pdf`) qua Microsoft Word COM (cập nhật TOC/Fields) hoặc LibreOffice Headless kèm thống kê trang trắng bằng `pypdf`.
-- **Động cơ dự phòng thuần Python ([stdlib_fallback.py](./scripts/stdlib_fallback.py)):** Tự động kích hoạt khi sandbox thiếu `python-docx` (chỉ dùng `zipfile` + `xml.etree.ElementTree`, 0 phụ thuộc ngoài; có thể chọn trực tiếp qua `--engine stdlib`).
+  - **Header/Footer, Đánh số trang, Audit & Xuất PDF:** Ở chế độ `auto`, giữ nguyên nội dung Header/Footer tùy chỉnh có sẵn (kể cả section kế thừa `link_to_previous`), chỉ đánh số `Trang X / Y` khi Footer trống hoặc vùng chỉ chứa số trang cũ; hỗ trợ tùy biến linh hoạt qua `--page-number-style` (`vn-footer`, `nd30` Header giữa chuẩn Nghị định 30, `thesis` Footer giữa kèm La Mã tiền nội dung), 6 vị trí Header/Footer, 5 định dạng số trang, bắt đầu lại từ section chỉ định (`--page-start-section`), ẩn trang 1 cho file 1 section có bìa; tự động chạy kiểm tra cấu trúc (`audit`) sau khi lưu và hỗ trợ xuất PDF (`--pdf`) qua Microsoft Word COM hoặc LibreOffice Headless kèm thống kê trang trắng bằng `pypdf`.
+- **Động cơ dự phòng thuần Python ([stdlib_fallback.py](./scripts/stdlib_fallback.py)):** Tự động kích hoạt khi sandbox thiếu `python-docx` (chỉ dùng `zipfile` + `xml.etree.ElementTree`, 0 phụ thuộc ngoài; hỗ trợ tạo mới XML Header/Footer & đánh số trang tương đương `python-docx`, có thể chọn trực tiếp qua `--engine stdlib`).
 - **Đóng gói & cài đặt đa nền tảng:**
   - [package_skill.py](./scripts/package_skill.py): xuất đồng thời **gói AI Web** (5 file phẳng + `.zip`) và **gói AI Agent** (7 file chuẩn gồm `SKILL.md` + `scripts/` + `references/` + `.zip`).
   - [install_skill.py](./scripts/install_skill.py): cài đặt / đồng bộ sạch skill vào các thư mục AI Agent trên máy (`antigravity`, `claude`, `codex`, `cursor`, `agents`) hoặc phạm vi dự án.
@@ -48,7 +48,7 @@ docx-report-formatter/
 │   ├── bao_cao_mau_chuan.docx            # Bản mẫu đã chuẩn hóa (vn-standard + monochrome)
 │   └── bao_cao_mau_chuan.pdf             # Bản PDF xuất từ bao_cao_mau_chuan.docx để đối chiếu
 ├── tests/
-│   └── test_formatter.py                 # Bộ kiểm thử tự động (16 test cases)
+│   └── test_formatter.py                 # Bộ kiểm thử tự động (19 test cases)
 ├── pyproject.toml
 ├── LICENSE                               # MIT License
 └── README.md
@@ -62,12 +62,23 @@ docx-report-formatter/
 | :--- | :--- | :--- | :---: | :--- |
 | `vn-standard` *(duy nhất)* | Báo cáo kỹ thuật, đồ án, luận văn, tài liệu Việt Nam | A4 (`2.0 / 2.0 / 3.0 / 2.0 cm`, giữ nguyên trang Ngang) | Dọc `16.0 cm` · Ngang `24.7 cm` | `Times New Roman`, nội dung `13 pt` (`JUSTIFY`, thụt đầu dòng `1.0 cm`, giãn dòng `1.3`), H1 `15 pt` `<w:caps/>` Navy `#002060` |
 
+### Các mẫu đánh số trang (`--page-number-style`) & định dạng
+| Style | Vị trí & Định dạng | Cỡ chữ & Kiểu | Tiền nội dung & Trang đầu |
+| :--- | :--- | :--- | :--- |
+| `vn-footer` *(mặc định)* | Footer phải (`Trang X / Y`) | `10.0 pt` nghiêng, `#595959` | Ẩn trang bìa/tiền nội dung nếu có `start=1`, tự ẩn trang 1 khi phát hiện bìa + ngắt trang |
+| `nd30` *(Nghị định 30/2020/NĐ-CP)* | Header giữa (`X`, không kẻ dưới Header) | `13.0 pt` đứng, `#1F1F1F` | Tự ẩn trang 1 (kể cả file 1 section) trừ `--skip-first-page-hf never` |
+| `thesis` *(Luận văn / Đồ án)* | Footer giữa (`X`) | `12.0 pt` đứng, `#1F1F1F` | Tiền nội dung đánh số La Mã (`i, ii, iii`), nội dung chính đánh số Ả Rập từ `1` |
+
+- **5 định dạng (`--page-number-format`):** `page-of-total` (`Trang X / Y`), `page` (`Trang X`), `number` (`X`), `x-of-y` (`X / Y`), `dash` (`- X -`).
+- **6 vị trí (`--page-number-pos`):** `footer-right`, `footer-center`, `footer-left`, `header-center`, `header-right`, `header-left` (hoặc `none` / `--no-page-numbers`).
+
 Các cờ tùy biến CLI đầy đủ trên [format_docx.py](./scripts/format_docx.py):
 - **Kiểm tra & luồng chạy:** `--inspect`, `-o` / `--output`, `--in-place`, `--preset`, `--engine auto|python-docx|stdlib`, `--no-detect-headings`
 - **Font & cỡ chữ:** `--font`, `--font-body`, `--font-heading`, `--font-mono`, `--size`
 - **Lề & giãn cách:** `--margins "T"` hoặc `--margins "T,B,L,R"`, `--line-spacing`, `--space-after`, `--align justify|left`, `--indent`
 - **Tiêu đề & màu sắc:** `--h1-uppercase` / `--no-h1-uppercase`, `--h1-border` / `--no-h1-border`, `--monochrome`
 - **Header / Footer:** `--header-mode auto|keep|none`, `--keep-hf`, `--no-header`, `--no-footer`, `--header-left`, `--header-right`, `--footer-left`, `--skip-first-page-hf auto|always|never`
+- **Đánh số trang:** `--page-number-style vn-footer|nd30|thesis`, `--page-number-pos footer-right|footer-center|footer-left|header-center|header-right|header-left|none`, `--page-number-format page-of-total|page|number|x-of-y|dash`, `--page-number-label`, `--page-number-size`, `--page-number-italic` / `--no-page-number-italic`, `--frontmatter-roman` / `--no-frontmatter-roman`, `--page-start-section`, `--no-page-numbers`, `--force-page-numbers`
 - **Xuất PDF kiểm chứng:** `--pdf [duong_dan_pdf]`, `--no-update-docx`
 
 ---
@@ -76,7 +87,7 @@ Các cờ tùy biến CLI đầy đủ trên [format_docx.py](./scripts/format_d
 
 ### Yêu cầu môi trường
 - Python `>= 3.10`.
-- Khuyến nghị cài đặt `python-docx>=1.1.0` và `lxml>=5.0.0` (tùy chọn `pypdf>=4.0.0` để kiểm tra PDF, `pillow>=10.0.0` nếu cần chạy lại [create_sample_report.py](./examples/create_sample_report.py)):
+- Khuyến nghị cài đặt `python-docx>=1.1.0` và `lxml>=5.0.0` (tùy chọn `pypdf>=4.0.0` để kiểm tra PDF, `pillow>=10.0.0` để vẽ chữ sơ đồ chi tiết khi chạy lại [create_sample_report.py](./examples/create_sample_report.py) — nếu thiếu Pillow vẫn tự tạo PNG dự phòng):
   ```powershell
   py -3 -m pip install "python-docx>=1.1.0" "lxml>=5.0.0" "pypdf>=4.0.0"
   ```
@@ -135,10 +146,14 @@ py -3 "scripts/format_docx.py" "tai_lieu.docx"
 # Định dạng đơn sắc đen trắng và xuất thêm PDF (nếu có Word hoặc LibreOffice)
 py -3 "scripts/format_docx.py" "tai_lieu.docx" --monochrome --no-h1-border --pdf
 
+# Đánh số trang chuẩn Nghị định 30 (Header giữa 13pt, ẩn trang 1) hoặc luận văn (Footer giữa + La Mã tiền nội dung)
+py -3 "scripts/format_docx.py" "tai_lieu.docx" --page-number-style nd30
+py -3 "scripts/format_docx.py" "tai_lieu.docx" --page-number-style thesis
+
 # Định dạng tùy biến font/cỡ chữ/lề hoặc ép chạy động cơ thuần Python (stdlib)
 py -3 "scripts/format_docx.py" "tai_lieu.docx" --font "Arial" --size 12 --margins "2,2,2.5,2" --engine stdlib
 
-# Chạy toàn bộ 16 kiểm thử tự động
+# Chạy toàn bộ 19 kiểm thử tự động
 py -3 "tests/test_formatter.py"
 ```
 

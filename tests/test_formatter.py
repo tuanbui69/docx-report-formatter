@@ -2,8 +2,9 @@
 test_formatter.py
 =================
 Kiểm thử toàn diện bộ định dạng tài liệu .docx (format_docx.py),
-động cơ dự phòng thuần Python (stdlib_fallback.py), cơ chế đóng gói & cài đặt
-đa nền tảng (package_skill.py, install_skill.py, package_gemini_web.py) và các ca biên thực tế.
+động cơ dự phòng thuần Python (stdlib_fallback.py), đánh số trang & Header/Footer
+đa section (vn-footer, nd30, thesis), bộ tạo file mẫu (examples/create_sample_report.py),
+cơ chế đóng gói & cài đặt đa nền tảng (package_skill.py, install_skill.py, package_gemini_web.py).
 """
 
 import json
@@ -1061,6 +1062,285 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertTrue((cli_dir / "bao_cao_mau_goc.docx").exists())
         self.assertTrue((cli_dir / "bao_cao_mau_chuan.docx").exists())
         self.assertTrue(audit_docx(str(cli_dir / "bao_cao_mau_chuan.docx"))["passed"])
+        d_cli_stdlib = docx.Document(str(cli_dir / "bao_cao_mau_chuan.docx"))
+        for idx in (2, 3):
+            self.assertIn("Trang", d_cli_stdlib.sections[idx].footer.paragraphs[0].text)
+
+    def test_page_number_style_nd30_both_engines(self) -> None:
+        # 1. Tài liệu 1 section không có Header/Footer XML gốc: nd30 tự ẩn trang 1, đánh số 13pt đứng ở Header giữa
+        raw_1sec = self.tmp_dir / "nd30_1sec.docx"
+        doc1 = docx.Document()
+        doc1.add_paragraph("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc1.add_paragraph("1. NỘI DUNG BÁO CÁO").runs[0].bold = True
+        doc1.add_paragraph("Đoạn văn bản hành chính theo Nghị định 30/2020/NĐ-CP.")
+        doc1.save(str(raw_1sec))
+
+        # Kiểm tra file thô chưa có header/footer XML parts
+        with zipfile.ZipFile(str(raw_1sec), "r") as zf:
+            self.assertFalse(any(n.startswith("word/header") or n.startswith("word/footer") for n in zf.namelist()))
+
+        nd30_preset = apply_preset_overrides(get_preset("vn-standard"), page_number_style="nd30")
+        for eng in ("python-docx", "stdlib"):
+            out1 = self.tmp_dir / f"nd30_1sec_{eng}.docx"
+            stats = reformat_docx(str(raw_1sec), str(out1), preset_obj=nd30_preset, engine=eng)
+            self.assertTrue(stats["audit"]["passed"])
+            d_out = docx.Document(str(out1))
+            sec0 = d_out.sections[0]
+            self.assertTrue(sec0.different_first_page_header_footer, f"{eng}: nd30 must hide page 1")
+            self.assertEqual("".join(p.text.strip() for p in sec0.first_page_header.paragraphs), "")
+            self.assertEqual("".join(p.text.strip() for p in sec0.footer.paragraphs), "")
+            hp = sec0.header.paragraphs[0]
+            self.assertEqual(hp.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertIsNone(hp._p.pPr.find(qn("w:pBdr")), f"{eng}: nd30 header must not draw bottom border")
+            instrs = [el.text or "" for el in hp._p.findall(".//" + qn("w:instrText"))]
+            self.assertTrue(any("PAGE" in t for t in instrs), f"{eng}: missing PAGE field")
+            self.assertNotIn("Trang", hp.text)
+            self.assertNotIn("/", hp.text)
+            val_runs = [r for r in hp.runs if r.text.strip()]
+            self.assertTrue(val_runs and val_runs[0].font.size == Pt(13))
+            self.assertFalse(bool(val_runs[0].font.italic))
+
+            # Cho phép tắt ẩn trang 1 khi truyền --skip-first-page-hf never
+            out_never = self.tmp_dir / f"nd30_1sec_never_{eng}.docx"
+            reformat_docx(
+                str(raw_1sec),
+                str(out_never),
+                preset_obj=nd30_preset,
+                skip_first_page_hf="never",
+                engine=eng,
+            )
+            self.assertFalse(docx.Document(str(out_never)).sections[0].different_first_page_header_footer)
+
+        # 2. Chuyển từ file đã có Footer "Trang 1 / 2" (page_number_only) sang nd30:
+        #    số trang chuyển lên Header giữa và xóa sạch số trang cũ ở Footer
+        pre_vn = self.tmp_dir / "pre_vn_footer.docx"
+        reformat_docx(str(raw_1sec), str(pre_vn), preset_name="vn-standard", engine="python-docx")
+        for eng in ("python-docx", "stdlib"):
+            out_migrated = self.tmp_dir / f"migrated_nd30_{eng}.docx"
+            reformat_docx(str(pre_vn), str(out_migrated), preset_obj=nd30_preset, engine=eng)
+            d_mig = docx.Document(str(out_migrated))
+            self.assertEqual("".join(p.text.strip() for p in d_mig.sections[0].footer.paragraphs), "")
+            self.assertTrue(
+                any("PAGE" in (el.text or "") for el in d_mig.sections[0].header.paragraphs[0]._p.findall(".//" + qn("w:instrText")))
+            )
+
+    def test_page_number_style_thesis_and_frontmatter_roman_both_engines(self) -> None:
+        raw_thesis = self.tmp_dir / "thesis_raw.docx"
+        doc = docx.Document()
+        # Section 0: Trang bìa có viền trang
+        doc.sections[0]._sectPr.append(
+            parse_xml(f'<w:pgBorders {nsdecls("w")} w:offsetFrom="page"><w:top w:val="double" w:sz="12" w:space="24" w:color="1F1F1F"/></w:pgBorders>')
+        )
+        doc.add_paragraph("ĐỒ ÁN TỐT NGHIỆP", style="Title").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph("Hà Nội, tháng 12 năm 2026").alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        # Section 1: Mục lục (chưa cài đặt pgNumType từ trước)
+        sec1 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec1._sectPr, "pgBorders")
+        doc.add_paragraph("MỤC LỤC").runs[0].bold = True
+
+        # Section 2: Nội dung chính (chưa cài đặt pgNumType start=1 từ trước)
+        sec2 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec2._sectPr, "pgBorders")
+        doc.add_paragraph("1. MỞ ĐẦU").runs[0].bold = True
+        doc.add_paragraph("Nội dung chương 1 của đồ án tốt nghiệp.")
+
+        # Section 3: Phụ lục khổ ngang
+        sec3 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec3._sectPr, "pgBorders")
+        sec3.orientation = WD_ORIENT.LANDSCAPE
+        sec3.page_width = Cm(29.7)
+        sec3.page_height = Cm(21.0)
+        doc.add_paragraph("2. PHỤ LỤC").runs[0].bold = True
+        doc.save(str(raw_thesis))
+
+        thesis_preset = apply_preset_overrides(get_preset("vn-standard"), page_number_style="thesis")
+        for eng in ("python-docx", "stdlib"):
+            out_path = self.tmp_dir / f"thesis_{eng}.docx"
+            stats = reformat_docx(str(raw_thesis), str(out_path), preset_obj=thesis_preset, engine=eng)
+            self.assertTrue(stats["audit"]["passed"])
+            d_out = docx.Document(str(out_path))
+            self.assertEqual(len(d_out.sections), 4)
+
+            # Sec 0 (Bìa): trống hoàn toàn
+            self.assertEqual("".join(p.text.strip() for p in d_out.sections[0].footer.paragraphs), "")
+            self.assertEqual("".join(p.text.strip() for p in d_out.sections[0].header.paragraphs), "")
+
+            # Sec 1 (Mục lục): La Mã thường bắt đầu từ i, Footer giữa 12pt đứng
+            pg_nt1 = d_out.sections[1]._sectPr.find(qn("w:pgNumType"))
+            self.assertIsNotNone(pg_nt1, f"{eng}: sec1 missing pgNumType")
+            self.assertEqual(pg_nt1.get(qn("w:fmt")), "lowerRoman")
+            self.assertEqual(pg_nt1.get(qn("w:start")), "1")
+            fp1 = d_out.sections[1].footer.paragraphs[0]
+            self.assertEqual(fp1.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertTrue(any("PAGE" in (el.text or "") for el in fp1._p.findall(".//" + qn("w:instrText"))))
+
+            # Sec 2 (Nội dung): Ả Rập bắt đầu lại từ 1
+            pg_nt2 = d_out.sections[2]._sectPr.find(qn("w:pgNumType"))
+            self.assertIsNotNone(pg_nt2, f"{eng}: sec2 missing pgNumType")
+            self.assertEqual(pg_nt2.get(qn("w:fmt")), "decimal")
+            self.assertEqual(pg_nt2.get(qn("w:start")), "1")
+
+            # Sec 3 (Phụ lục Ngang): tiếp tục đánh số (không reset start=1), Footer giữa 12pt đứng
+            pg_nt3 = d_out.sections[3]._sectPr.find(qn("w:pgNumType"))
+            self.assertTrue(pg_nt3 is None or pg_nt3.get(qn("w:start")) != "1")
+            fp3 = d_out.sections[3].footer.paragraphs[0]
+            self.assertEqual(fp3.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            val_runs3 = [r for r in fp3.runs if r.text.strip()]
+            self.assertTrue(val_runs3 and val_runs3[0].font.size == Pt(12))
+            self.assertFalse(bool(val_runs3[0].font.italic))
+
+            # Kiểm tra --inspect đọc đúng metadata pg_num_type và trạng thái footer
+            insp = inspect_docx(str(out_path), engine=eng)
+            self.assertEqual(insp["sections"][1]["pg_num_type"], {"fmt": "lowerRoman", "start": 1})
+            self.assertEqual(insp["sections"][2]["pg_num_type"], {"fmt": "decimal", "start": 1})
+            self.assertEqual(insp["sections"][1]["footer_state"], "page_number_only")
+            self.assertTrue(insp["sections"][2]["has_page_number_field"])
+
+        # Kiểm tra báo lỗi khi --page-start-section vượt phạm vi
+        bad_preset = apply_preset_overrides(get_preset("vn-standard"), page_start_section=9)
+        for eng in ("python-docx", "stdlib"):
+            with self.assertRaises(ValueError):
+                reformat_docx(str(raw_thesis), str(self.tmp_dir / f"bad_{eng}.docx"), preset_obj=bad_preset, engine=eng)
+
+    def test_page_number_formats_tabs_sdt_conflicts_and_single_cover_both_engines(self) -> None:
+        # 1. File có sẵn <w:sdt> số trang kiểu Word và Footer tùy chỉnh ở file khác
+        raw_sdt = self.tmp_dir / "word_sdt_footer.docx"
+        doc_sdt = docx.Document()
+        doc_sdt.add_paragraph("1. NỘI DUNG").runs[0].bold = True
+        doc_sdt.add_paragraph("Đoạn văn kiểm tra thay thế SDT và định dạng tab.")
+        ftr_el = doc_sdt.sections[0].footer._element
+        for ch in list(ftr_el):
+            ftr_el.remove(ch)
+        ftr_el.append(
+            parse_xml(
+                f'<w:sdt {nsdecls("w")}><w:sdtContent><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                f'<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+                f'<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r>'
+                f'<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:sdtContent></w:sdt>'
+            )
+        )
+        doc_sdt.save(str(raw_sdt))
+
+        for eng in ("python-docx", "stdlib"):
+            insp = inspect_docx(str(raw_sdt), engine=eng)
+            self.assertEqual(insp["sections"][0]["footer_state"], "page_number_only", f"{eng}: sdt not recognized")
+
+            # Đổi sang định dạng dash ("- X -") + kết hợp header-left + header-center page number + header-right
+            combo_preset = apply_preset_overrides(
+                get_preset("vn-standard"),
+                page_number_pos="header-center",
+                page_number_format="dash",
+                page_number_size=11.0,
+                page_number_italic=False,
+            )
+            out_combo = self.tmp_dir / f"combo_{eng}.docx"
+            reformat_docx(
+                str(raw_sdt),
+                str(out_combo),
+                preset_obj=combo_preset,
+                header_left="Báo cáo 2026",
+                header_right="BM-01",
+                engine=eng,
+            )
+            d_combo = docx.Document(str(out_combo))
+            # SDT cũ ở footer phải được dọn sạch
+            self.assertIsNone(d_combo.sections[0].footer._element.find(qn("w:sdt")))
+            self.assertEqual("".join(p.text.strip() for p in d_combo.sections[0].footer.paragraphs), "")
+            hp = d_combo.sections[0].header.paragraphs[0]
+            self.assertIn("Báo cáo 2026", hp.text)
+            self.assertIn("BM-01", hp.text)
+            self.assertIn("- ", hp.text)
+            self.assertIn(" -", hp.text)
+            self.assertIsNotNone(hp._p.pPr.find(qn("w:pBdr")))
+            tabs = hp._p.pPr.find(qn("w:tabs")).findall(qn("w:tab"))
+            tab_vals = {t.get(qn("w:val")): int(t.get(qn("w:pos"))) for t in tabs if t.get(qn("w:val")) in ("center", "right")}
+            self.assertIn("center", tab_vals)
+            self.assertIn("right", tab_vals)
+            self.assertAlmostEqual(tab_vals["center"] * 2.54 / 1440.0, 8.0, delta=0.1)
+            self.assertAlmostEqual(tab_vals["right"] * 2.54 / 1440.0, 16.0, delta=0.1)
+
+        # 2. Kiểm tra bảo vệ Footer tùy chỉnh vs --force-page-numbers và --no-page-numbers
+        raw_custom = self.tmp_dir / "custom_ftr.docx"
+        doc_c = docx.Document()
+        doc_c.sections[0].footer.paragraphs[0].text = "Bản quyền Công ty X"
+        doc_c.add_paragraph("1. MỞ ĐẦU").runs[0].bold = True
+        doc_c.add_paragraph("Nội dung chính.")
+        doc_c.save(str(raw_custom))
+
+        center_num = apply_preset_overrides(
+            get_preset("vn-standard"),
+            page_number_pos="footer-center",
+            page_number_format="x-of-y",
+        )
+        for eng in ("python-docx", "stdlib"):
+            out_kept = self.tmp_dir / f"kept_{eng}.docx"
+            st_kept = reformat_docx(str(raw_custom), str(out_kept), preset_obj=center_num, engine=eng)
+            self.assertTrue(any("Footer tùy chỉnh" in w for w in st_kept["warnings"]), f"{eng}: missing conflict warning")
+            self.assertEqual(docx.Document(str(out_kept)).sections[0].footer.paragraphs[0].text, "Bản quyền Công ty X")
+
+            out_forced = self.tmp_dir / f"forced_{eng}.docx"
+            reformat_docx(str(raw_custom), str(out_forced), preset_obj=center_num, force_page_numbers=True, engine=eng)
+            fp_f = docx.Document(str(out_forced)).sections[0].footer.paragraphs[0]
+            self.assertEqual(fp_f.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertIn("/", fp_f.text)
+
+            # --footer-left kèm --no-page-numbers chỉ chèn chữ trái, không chèn PAGE
+            no_pn_preset = apply_preset_overrides(get_preset("vn-standard"), no_page_numbers=True)
+            out_nopn = self.tmp_dir / f"nopn_{eng}.docx"
+            reformat_docx(str(raw_custom), str(out_nopn), preset_obj=no_pn_preset, footer_left="Đơn vị A", engine=eng)
+            fp_n = docx.Document(str(out_nopn)).sections[0].footer.paragraphs[0]
+            self.assertEqual(fp_n.text, "Đơn vị A")
+            self.assertEqual(len(fp_n._p.findall(".//" + qn("w:instrText"))), 0)
+
+        # 3. Tài liệu 1 section có trang bìa (Title + Page Break) tự ẩn trang 1 ở chế độ auto
+        raw_1cover = self.tmp_dir / "single_sec_cover.docx"
+        doc_sc = docx.Document()
+        p_t = doc_sc.add_paragraph("BÁO CÁO KỸ THUẬT", style="Title")
+        p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_br = doc_sc.add_paragraph("Hà Nội, tháng 12 năm 2026")
+        p_br.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_br.add_run().add_break(docx.enum.text.WD_BREAK.PAGE)
+        doc_sc.add_paragraph("1. MỞ ĐẦU").runs[0].bold = True
+        doc_sc.add_paragraph("Nội dung trang 2.")
+        doc_sc.save(str(raw_1cover))
+
+        for eng in ("python-docx", "stdlib"):
+            out_sc = self.tmp_dir / f"single_sec_cover_{eng}.docx"
+            reformat_docx(str(raw_1cover), str(out_sc), preset_name="vn-standard", engine=eng)
+            d_sc = docx.Document(str(out_sc))
+            self.assertTrue(d_sc.sections[0].different_first_page_header_footer, f"{eng}: 1-sec cover should hide page 1")
+
+        # 4. Kiểm tra CLI truyền đầy đủ cờ đánh số trang mới
+        cli_out = self.tmp_dir / "cli_pn_out.docx"
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "format_docx.py"),
+                str(raw_sdt),
+                "-o",
+                str(cli_out),
+                "--page-number-pos",
+                "footer-left",
+                "--page-number-format",
+                "page",
+                "--page-number-label",
+                "Page",
+                "--page-number-size",
+                "11",
+                "--no-page-number-italic",
+                "--force-page-numbers",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        d_cli = docx.Document(str(cli_out))
+        fp_cli = d_cli.sections[0].footer.paragraphs[0]
+        self.assertEqual(fp_cli.alignment, WD_ALIGN_PARAGRAPH.LEFT)
+        self.assertIn("Page", fp_cli.text)
+        self.assertNotIn("/", fp_cli.text)
+
 
 
 if __name__ == "__main__":
