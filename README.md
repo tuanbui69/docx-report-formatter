@@ -43,12 +43,14 @@ docx-report-formatter/
 ├── references/
 │   └── vietnam-report-standards.md       # Thông số preset vn-standard, minimal & quy tắc bảo toàn
 ├── examples/
-│   ├── create_sample_report.py           # Script tạo bộ báo cáo mẫu gốc & chuẩn hóa (--pdf)
+│   ├── create_sample_report.py           # Script tạo bộ báo cáo mẫu gốc, vn-standard & minimal (--pdf)
 │   ├── bao_cao_mau_goc.docx              # Báo cáo mẫu thô có nhiều lỗi định dạng để thử nghiệm
 │   ├── bao_cao_mau_chuan.docx            # Bản mẫu đã chuẩn hóa (vn-standard + monochrome)
-│   └── bao_cao_mau_chuan.pdf             # Bản PDF xuất từ bao_cao_mau_chuan.docx để đối chiếu
+│   ├── bao_cao_mau_chuan.pdf             # Bản PDF xuất từ bao_cao_mau_chuan.docx để đối chiếu
+│   ├── bao_cao_mau_minimal.docx          # Bản mẫu đã chuẩn hóa theo preset minimal (booktabs)
+│   └── bao_cao_mau_minimal.pdf           # Bản PDF xuất từ bao_cao_mau_minimal.docx để đối chiếu
 ├── tests/
-│   └── test_formatter.py                 # Bộ kiểm thử tự động (15 test cases)
+│   └── test_formatter.py                 # Bộ kiểm thử tự động (17 test cases)
 ├── pyproject.toml
 ├── LICENSE                               # MIT License
 └── README.md
@@ -113,15 +115,16 @@ py -3 "scripts/install_skill.py" --project "D:\DuAnCuaToi"
 2. Nhắn yêu cầu định dạng (ví dụ: *"Định dạng lại file này giúp tôi"*, *"Định dạng theo phong cách minimal tối giản"* hoặc *"Định dạng đơn sắc, Arial 12pt, lề 2cm, giữ nguyên header cũ"*), AI sẽ đọc [SKILL.md](./SKILL.md), chạy `--inspect` rồi xuất file `<ten>_formatted.docx` cho bạn tải về.
 
 ### C. Trải nghiệm nhanh với Bộ ví dụ mẫu (`examples/`)
-Kho mã nguồn đi kèm bộ file minh họa thực tế trong thư mục `examples/`:
+Kho mã nguồn đi kèm bộ file minh họa thực tế trong thư mục `examples/` để đối chiếu trực quan giữa 2 preset:
 - [bao_cao_mau_goc.docx](./examples/bao_cao_mau_goc.docx): Tài liệu mẫu chứa nhiều lỗi định dạng phổ biến (sai khổ Letter/lề hẹp, lẫn font Arial/Calibri/Tahoma, tiêu đề gõ tay chưa gắn Style, đoạn `JUSTIFY` chứa `\n`, ảnh và bảng tràn lề, trang ngang, trang bìa có khung viền).
-- [bao_cao_mau_chuan.docx](./examples/bao_cao_mau_chuan.docx) & [bao_cao_mau_chuan.pdf](./examples/bao_cao_mau_chuan.pdf): Kết quả sau khi chuẩn hóa theo `vn-standard` kết hợp `--monochrome --no-h1-border --no-header`.
+- [bao_cao_mau_chuan.docx](./examples/bao_cao_mau_chuan.docx) & [bao_cao_mau_chuan.pdf](./examples/bao_cao_mau_chuan.pdf): Kết quả sau khi chuẩn hóa theo `vn-standard` kết hợp `--monochrome --no-h1-border`.
+- [bao_cao_mau_minimal.docx](./examples/bao_cao_mau_minimal.docx) & [bao_cao_mau_minimal.pdf](./examples/bao_cao_mau_minimal.pdf): Kết quả sau khi chuẩn hóa theo `--preset minimal` (`Arial 11.5pt`, lề đều `2.2 cm`, căn trái không thụt đầu dòng, H1 tự nhiên không kẻ dưới, bảng thoáng chỉ kẻ ngang booktabs).
 
 ```powershell
 # Kiểm tra cấu trúc file mẫu gốc
 py -3 "scripts/format_docx.py" "examples/bao_cao_mau_goc.docx" --inspect
 
-# Tái tạo lại bộ ví dụ mẫu (thêm --pdf nếu máy có Word hoặc LibreOffice)
+# Tái tạo đồng thời toàn bộ file mẫu cho cả vn-standard và minimal (thêm --pdf nếu máy có Word hoặc LibreOffice)
 py -3 "examples/create_sample_report.py" --pdf
 ```
 
@@ -142,7 +145,7 @@ py -3 "scripts/format_docx.py" "tai_lieu.docx" --monochrome --no-h1-border --pdf
 # Định dạng tùy biến font/cỡ chữ/lề hoặc ép chạy động cơ thuần Python (stdlib)
 py -3 "scripts/format_docx.py" "tai_lieu.docx" --font "Arial" --size 12 --margins "2,2,2.5,2" --engine stdlib
 
-# Chạy toàn bộ 15 kiểm thử tự động
+# Chạy toàn bộ 17 kiểm thử tự động
 py -3 "tests/test_formatter.py"
 ```
 

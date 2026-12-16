@@ -2,25 +2,33 @@
 create_sample_report.py
 =======================
 Tạo bộ file báo cáo mẫu cho dự án `docx-report-formatter`:
-1. `examples/bao_cao_mau_goc.docx`   : Báo cáo mẫu thô chứa các lỗi định dạng thực tế
-                                        (lệch khổ Letter/lề hẹp, lẫn font Arial/Calibri/Tahoma,
-                                        tiêu đề gõ tay chưa gắn Style, đoạn JUSTIFY có \\n,
-                                        ảnh và bảng tràn lề, thiếu Header/Footer chuẩn)
-                                        để người dùng kiểm thử `--inspect` và `format_docx.py`.
-2. `examples/bao_cao_mau_chuan.docx` : Bản báo cáo mẫu đã chuẩn hóa hoàn chỉnh theo preset
-                                        `vn-standard` bằng `scripts/format_docx.py` (tùy chọn
-                                        cập nhật Mục lục và xuất PDF qua Word COM nếu có).
+1. `examples/bao_cao_mau_goc.docx`     : Báo cáo mẫu thô chứa các lỗi định dạng thực tế
+                                          (lệch khổ Letter/lề hẹp, lẫn font Arial/Calibri/Tahoma,
+                                          tiêu đề gõ tay chưa gắn Style, đoạn JUSTIFY có \\n,
+                                          ảnh và bảng tràn lề, thiếu Header/Footer chuẩn)
+                                          để người dùng kiểm thử `--inspect` và `format_docx.py`.
+2. `examples/bao_cao_mau_chuan.docx`   : Bản báo cáo mẫu đã chuẩn hóa theo preset `vn-standard`
+                                          (chế độ đơn sắc `--monochrome --no-h1-border`, tùy chọn
+                                          cập nhật Mục lục và xuất `bao_cao_mau_chuan.pdf`).
+3. `examples/bao_cao_mau_minimal.docx` : Bản báo cáo mẫu đã chuẩn hóa theo preset tối giản `minimal`
+                                          (Arial 11.5pt, lề đều 2.2cm, căn trái không thụt đầu dòng,
+                                          H1 giữ hoa/thường tự nhiên, bảng kẻ ngang booktabs; tùy chọn
+                                          cập nhật Mục lục và xuất `bao_cao_mau_minimal.pdf`).
 
 Cách dùng:
     py -3 examples/create_sample_report.py
     py -3 examples/create_sample_report.py --pdf
+    py -3 examples/create_sample_report.py --preset minimal --pdf
 """
 
 import argparse
 import os
+import struct
 import sys
 import tempfile
+import zlib
 from pathlib import Path
+from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
@@ -34,7 +42,12 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Inches, Pt, RGBColor
-from PIL import Image, ImageDraw, ImageFont
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+    HAS_PILLOW = True
+except ImportError:
+    HAS_PILLOW = False
 
 from docx_helpers import (
     SECTPR_ORDER,
@@ -66,9 +79,49 @@ def _load_ttf_font(candidates, size: int):
     return ImageFont.load_default()
 
 
-def create_pipeline_diagram(out_png: Path) -> Path:
+def _make_fallback_diagram_png_bytes(width: int = 1800, height: int = 490) -> bytes:
+    """Sinh ảnh PNG đơn sắc hợp lệ bằng Python thuần khi môi trường chưa cài Pillow."""
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    white_row = b"\x00" + (b"\xff\xff\xff" * width)
+    border_row = b"\x00" + (b"\xff\xff\xff" * 20) + (b"\xbf\xbf\xbf" * (width - 40)) + (b"\xff\xff\xff" * 20)
+    side_row = (
+        b"\x00"
+        + (b"\xff\xff\xff" * 20)
+        + (b"\xbf\xbf\xbf" * 2)
+        + (b"\xf7\xf7\xf7" * (width - 44))
+        + (b"\xbf\xbf\xbf" * 2)
+        + (b"\xff\xff\xff" * 20)
+    )
+    rows: List[bytes] = []
+    for y in range(height):
+        if y < 12 or y >= height - 12:
+            rows.append(white_row)
+        elif y in (12, 13, height - 14, height - 13):
+            rows.append(border_row)
+        else:
+            rows.append(side_row)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    phys = struct.pack(">IIB", 3780, 3780, 1)  # ~96 DPI
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"pHYs", phys)
+        + _chunk(b"IDAT", zlib.compress(b"".join(rows), level=6))
+        + _chunk(b"IEND", b"")
+    )
+
+
+def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
     """Vẽ sơ đồ quy trình chuẩn hóa 3 bước của docx-report-formatter theo phong cách đơn sắc, trang nhã."""
     w, h = 1800, 490
+    if not HAS_PILLOW or not use_pillow:
+        out_png.write_bytes(_make_fallback_diagram_png_bytes(width=w, height=h))
+        return out_png
+
     img = Image.new("RGB", (w, h), "#FFFFFF")
     draw = ImageDraw.Draw(img)
 
@@ -82,7 +135,7 @@ def create_pipeline_diagram(out_png: Path) -> Path:
     draw.rectangle([20, 12, w - 20, h - 12], outline="#BFBFBF", width=2, fill="#FFFFFF")
 
     # Tiêu đề sơ đồ
-    title_txt = "QUY TRÌNH CHUẨN HÓA TÀI LIỆU WORD (.DOCX) — VN-STANDARD"
+    title_txt = "QUY TRÌNH CHUẨN HÓA TÀI LIỆU WORD (.DOCX) — VN-STANDARD & MINIMAL"
     sub_txt = "Phân tích cấu trúc · Chuẩn hóa toàn diện XML/OOXML · Kiểm định tự động"
     draw.text((w // 2, 42), title_txt, fill="#111111", font=f_title, anchor="mm")
     draw.text((w // 2, 74), sub_txt, fill="#4A4A4A", font=f_sub, anchor="mm")
@@ -100,13 +153,13 @@ def create_pipeline_diagram(out_png: Path) -> Path:
             ],
         },
         {
-            "badge": "BƯỚC 2 · vn-standard",
-            "title": "Chuẩn hóa cấu trúc",
+            "badge": "BƯỚC 2 · reformat_docx",
+            "title": "Chuẩn hóa theo Preset",
             "lines": [
-                "• Khổ A4, lề 2 - 2 - 3 - 2 cm",
-                "• Đồng bộ Times New Roman 4 vùng",
+                "• Khổ A4, lề chuẩn (vn / minimal)",
+                "• Đồng bộ Unicode 4 vùng (TNR / Arial)",
                 "• Tạo/gắn Style Heading 1–3",
-                "• Cố định bảng & co giãn ảnh",
+                "• Bảng lưới / booktabs & co giãn ảnh",
                 "• Bảo vệ trang bìa & trang Ngang",
             ],
         },
@@ -334,7 +387,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     p_sub.paragraph_format.space_after = Pt(24)
     r_sub = p_sub.add_run(
         "Tổng hợp căn cứ pháp lý, tiêu chuẩn kỹ thuật (Nghị định 30/2020/NĐ-CP, TCVN 7320:2003) "
-        "và kết quả kiểm thử bộ quy chuẩn vn-standard"
+        "và đối chiếu trực quan hai bộ quy chuẩn vn-standard & minimal"
     )
     r_sub.font.name = "Calibri"
     r_sub.font.size = Pt(13)
@@ -350,7 +403,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     set_table_borders(meta_tbl, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
     meta_rows = [
         ("Mã tài liệu:", "BCKT-2026-01"),
-        ("Quy chuẩn áp dụng:", "vn-standard (docx-report-formatter v0.2.0)"),
+        ("Quy chuẩn đối chiếu:", "vn-standard & minimal (docx-report-formatter v0.2.0)"),
         ("Đơn vị thực hiện:", "Nhóm Chuẩn hóa Tài liệu Kỹ thuật"),
         ("Người lập báo cáo:", "Nguyễn Văn An"),
         ("Ngày hoàn thành:", "11/12/2026"),
@@ -455,7 +508,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     _add_styled_paragraph(
         doc,
         "Bộ công cụ docx-report-formatter được xây dựng nhằm tự động hóa việc chuẩn hóa toàn diện tệp .docx có sẵn "
-        "theo quy chuẩn thống nhất vn-standard.\n"
+        "theo hai bộ quy chuẩn vn-standard và minimal.\n"
         "Tài liệu mẫu này minh họa đồng thời nội dung quy chuẩn trình bày báo cáo tại Việt Nam và khả năng xử lý "
         "các thành phần phức tạp như trang bìa có khung viền, mục lục tự động, danh sách phân cấp, bảng dữ liệu, "
         "hình ảnh kỹ thuật và phụ lục khổ giấy ngang.",
@@ -504,13 +557,13 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     _add_styled_paragraph(
         doc,
         "Quy trình vận hành của bộ công cụ gồm ba giai đoạn nối tiếp: phân tích cấu trúc đầu vào (--inspect), "
-        "áp dụng đồng bộ bộ quy chuẩn vn-standard trên cây phần tử OOXML, và tự động kiểm định chất lượng đầu ra "
-        "(audit_docx). Hình 1 dưới đây minh họa luồng xử lý khép kín từ tài liệu thô đến bản báo cáo đạt chuẩn.",
+        "áp dụng đồng bộ bộ quy chuẩn đã chọn (vn-standard hoặc minimal) trên cây phần tử OOXML, và tự động kiểm định "
+        "chất lượng đầu ra (audit_docx). Hình 1 dưới đây minh họa luồng xử lý khép kín từ tài liệu thô đến bản báo cáo đạt chuẩn.",
         font_name="Calibri",
         size_pt=12,
     )
 
-    # Ảnh quá khổ 20 cm để kiểm chứng tự động thu nhỏ về 16.0 cm
+    # Ảnh quá khổ 20 cm để kiểm chứng tự động thu nhỏ về vùng in (16.0 cm / 16.6 cm)
     p_img = doc.add_paragraph()
     p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_img.add_run().add_picture(str(diagram_png), width=Cm(20.0))
@@ -526,42 +579,52 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     _add_styled_paragraph(doc, "2.2. Lệnh thực thi mẫu qua dòng lệnh", font_name="Arial", size_pt=12, bold=True)
     _add_styled_paragraph(
         doc,
-        "Người dùng có thể kiểm tra trước thông số tài liệu hoặc xuất trực tiếp bản chuẩn hóa kèm tệp PDF đối chứng "
-        "thông qua giao diện dòng lệnh như ví dụ sau:",
+        "Người dùng có thể xuất bản chuẩn hóa truyền thống (vn-standard đơn sắc) hoặc phong cách tối giản hiện đại "
+        "(minimal) kèm tệp PDF đối chứng thông qua giao diện dòng lệnh như hai ví dụ sau:",
         font_name="Arial",
         size_pt=12,
     )
     _add_shaded_code_paragraph(
         doc,
-        'py -3 "scripts/format_docx.py" "examples/bao_cao_mau_goc.docx" -o "examples/bao_cao_mau_chuan.docx" --monochrome --no-h1-border --no-header --footer-left "" --pdf',
+        'py -3 "scripts/format_docx.py" "examples/bao_cao_mau_goc.docx" -o "examples/bao_cao_mau_chuan.docx" --monochrome --no-h1-border --pdf',
+    )
+    _add_shaded_code_paragraph(
+        doc,
+        'py -3 "scripts/format_docx.py" "examples/bao_cao_mau_goc.docx" --preset minimal -o "examples/bao_cao_mau_minimal.docx" --pdf',
     )
 
-    _add_styled_paragraph(doc, "2.3. Bảng thông số kỹ thuật chuẩn vn-standard", font_name="Arial", size_pt=12, bold=True)
     _add_styled_paragraph(
         doc,
-        "Bảng số liệu dưới đây tóm tắt các giá trị quy chuẩn mặc định được áp dụng cho tài liệu báo cáo tiếng Việt "
-        "khi chạy bộ định dạng.",
+        "2.3. Bảng đối chiếu thông số kỹ thuật vn-standard và minimal",
+        font_name="Arial",
+        size_pt=12,
+        bold=True,
+    )
+    _add_styled_paragraph(
+        doc,
+        "Bảng số liệu dưới đây đối chiếu trực tiếp các thông số định dạng giữa quy chuẩn truyền thống vn-standard "
+        "(chế độ đơn sắc) và phong cách tối giản hiện đại minimal.",
         font_name="Calibri",
         size_pt=12,
     )
     _add_styled_paragraph(
         doc,
-        "Bảng 1. Tổng hợp thông số kỹ thuật định dạng theo quy chuẩn vn-standard.",
+        "Bảng 1. Đối chiếu thông số kỹ thuật định dạng giữa hai preset vn-standard và minimal.",
         font_name="Arial",
         size_pt=11,
         align=WD_ALIGN_PARAGRAPH.CENTER,
     )
 
-    # Bảng 1 cố tình đặt rộng 20 cm và cột đều nhau 5 cm để kiểm chứng tự co khớp 16.0 cm + căn chỉnh cột
+    # Bảng 1 cố tình đặt rộng 20 cm và cột đều nhau 5 cm để kiểm chứng tự co khớp vùng in + căn chỉnh cột
     tbl1_rows = [
-        ("STT", "Thành phần định dạng", "Giá trị vn-standard", "Căn cứ đối chiếu"),
-        ("1", "Khổ giấy & Hướng trang", "A4 (21.0 × 29.7 cm), giữ trang Ngang", "ISO 216:2007; Nghị định 30/2020/NĐ-CP"),
-        ("2", "Lề trang (Trên / Dưới / Trái / Phải)", "2.0 / 2.0 / 3.0 / 2.0 cm (vùng in 16.0 cm)", "Phụ lục I Nghị định 30/2020/NĐ-CP"),
-        ("3", "Phông chữ & Mã ký tự", "Times New Roman (4 vùng Unicode); Consolas", "TCVN 6909:2001; Nghị định 30/2020/NĐ-CP"),
-        ("4", "Văn xuôi nội dung", "13.0 pt, giãn dòng 1.3, thụt đầu dòng 1.0 cm, JUSTIFY", "Dải chuẩn 13–14 pt, lùi đầu dòng 1–1.27 cm"),
-        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#1F1F1F)", "Tạo outlineLvl hỗ trợ Mục lục tự động"),
-        ("6", "Bảng biểu & Chú thích", "Bảng 11.5 pt (tiêu đề #F2F2F2, không kẻ sọc); Caption 11.5 pt Italic", "Lặp tiêu đề tblHeader; chống vỡ dòng cantSplit"),
-        ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang chỉ đánh số Trang 1, 2... (10.0 pt)", "Ẩn trên trang bìa & Mục lục; đánh số từ nội dung"),
+        ("STT", "Thành phần định dạng", "Preset vn-standard (Đơn sắc)", "Preset minimal (Tối giản)"),
+        ("1", "Khổ giấy & Hướng trang", "A4 (21.0 × 29.7 cm), giữ trang Ngang", "A4 (21.0 × 29.7 cm), giữ trang Ngang"),
+        ("2", "Lề trang (Trên / Dưới / Trái / Phải)", "2.0 / 2.0 / 3.0 / 2.0 cm (vùng in 16.0 cm)", "2.2 / 2.2 / 2.2 / 2.2 cm (vùng in 16.6 cm)"),
+        ("3", "Phông chữ & Mã nguồn", "Times New Roman (4 vùng Unicode); Consolas", "Arial (4 vùng Unicode); Consolas"),
+        ("4", "Văn xuôi nội dung", "13.0 pt, giãn dòng 1.3, thụt 1.0 cm, JUSTIFY", "11.5 pt, giãn dòng 1.3, thụt 0.0 cm, LEFT"),
+        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng", "H1 15 pt tự nhiên; H2 13 pt đậm; H3 12 pt đậm"),
+        ("6", "Bảng biểu & Chú thích", "Khung lưới grid 11.5 pt (header #F2F2F2); Caption 11.5 pt", "Kẻ ngang booktabs 10.5 pt (nền #FFFFFF); Caption 10.5 pt"),
+        ("7", "Đầu trang / Chân trang", "Ẩn trên bìa & Mục lục; Trang 1, 2... (10.0 pt)", "Ẩn trên bìa & Mục lục; Trang 1, 2... (9.5 pt)"),
     ]
     tbl1 = doc.add_table(rows=len(tbl1_rows), cols=4, style="Table Grid")
     set_table_fixed_widths(tbl1, [5.0, 5.0, 5.0, 5.0])
@@ -636,7 +699,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     _add_styled_paragraph(
         doc,
         "Phù hợp với Mục 2 Phần I Phụ lục I Nghị định 30/2020/NĐ-CP, các bảng tổng hợp nhiều cột được bố trí trên "
-        "trang khổ Ngang (29.7 × 21.0 cm, vùng in 24.7 cm) để bảo đảm tính trực quan và không bị cắt chữ.",
+        "trang khổ Ngang (29.7 × 21.0 cm, vùng in 24.7–25.3 cm tùy preset) để bảo đảm tính trực quan và không bị cắt chữ.",
         font_name="Calibri",
         size_pt=12,
     )
@@ -683,6 +746,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         cell.vertical_alignment = WD_ALIGN_VERTICAL.TOP
         p = cell.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before = Pt(14)
         r_role = p.add_run(role_txt)
         r_role.font.name = "Calibri"
         r_role.font.size = Pt(12)
@@ -705,47 +769,51 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     return raw_path
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Tạo bộ file báo cáo mẫu gốc và bản chuẩn hóa.")
-    parser.add_argument(
-        "--out-dir",
-        default=str(ROOT / "examples"),
-        help="Thư mục lưu file mẫu (mặc định: examples/)",
-    )
-    parser.add_argument(
-        "--pdf",
-        action="store_true",
-        help="Cập nhật Mục lục/Field qua Word COM (hoặc LibreOffice) và xuất kèm PDF kiểm chứng.",
-    )
-    args = parser.parse_args()
+def resolve_sample_targets(preset_filter: str = "all") -> List[str]:
+    """Chuẩn hóa tham số --preset thành danh sách preset cần xuất file mẫu."""
+    norm = (preset_filter or "all").strip().lower()
+    if norm in ("all", "*"):
+        return ["vn-standard", "minimal"]
+    resolved = get_preset(preset_filter).name
+    return [resolved]
 
-    out_dir = Path(args.out_dir).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    raw_docx = out_dir / "bao_cao_mau_goc.docx"
-    fmt_docx = out_dir / "bao_cao_mau_chuan.docx"
-    fmt_pdf = out_dir / "bao_cao_mau_chuan.pdf"
 
-    with tempfile.TemporaryDirectory(prefix="sample_report_assets_") as tmp_dir:
-        diagram_png = create_pipeline_diagram(Path(tmp_dir) / "pipeline_diagram.png")
-        build_raw_sample_docx(raw_docx, diagram_png)
+def _export_and_verify_pdf(docx_path: Path, pdf_path: Path, *, label: str, engine: str = "auto") -> Dict[str, Any]:
+    """Cập nhật Mục lục/Fields, xuất PDF đối chứng và kiểm tra lại cấu trúc file .docx."""
+    ok = export_pdf_via_word_com(str(docx_path), str(pdf_path), update_docx=True)
+    engine_used = "Microsoft Word COM"
+    if not ok:
+        ok = export_pdf_via_libreoffice(str(docx_path), str(pdf_path))
+        engine_used = "LibreOffice"
 
-    mono_preset = apply_preset_overrides(
-        get_preset("vn-standard"),
-        monochrome=True,
-        h1_border=False,
+    result: Dict[str, Any] = {
+        "exported": ok,
+        "pdf_path": str(pdf_path) if ok else None,
+        "pdf_engine": engine_used if ok else None,
+        "pdf_summary": None,
+        "post_audit": None,
+    }
+    if ok:
+        print(f"OK [PDF {label} ({engine_used})]: {pdf_path}")
+        pdf_info = inspect_pdf_summary(str(pdf_path))
+        result["pdf_summary"] = pdf_info
+        if pdf_info:
+            print(f"   - Số trang PDF     : {pdf_info['page_count']}, trang trắng: {pdf_info['blank_pages']}")
+            for pg in pdf_info["pages"]:
+                print(f"     * Trang {pg['page']}: {pg['preview']}")
+        post_audit = audit_docx(str(docx_path), engine=engine)
+        result["post_audit"] = post_audit
+        print(f"   - Audit sau Word   : passed={post_audit['passed']}, issues={post_audit['issues']}")
+    else:
+        print(f"[!] Không thể xuất PDF cho {label} (thiếu Word COM / LibreOffice).")
+    return result
+
+
+def _print_variant_stats(label: str, docx_path: Path, stats: Dict[str, Any]) -> None:
+    print(f"OK [{label:<17}]: {docx_path}")
+    print(
+        f"   - Preset / Engine  : {stats['preset']} / {stats['engine']}"
     )
-    stats = reformat_docx(
-        input_path=str(raw_docx),
-        output_path=str(fmt_docx),
-        preset_name="vn-standard",
-        preset_obj=mono_preset,
-        no_header=True,
-        footer_left="",
-        skip_first_page_hf="auto",
-    )
-
-    print(f"OK [Bản gốc thô]      : {raw_docx}")
-    print(f"OK [Bản chuẩn hóa]    : {fmt_docx}")
     print(
         f"   - Headings promoted: {stats['headings_promoted']}, formatted: {stats['headings_formatted']}"
     )
@@ -758,23 +826,131 @@ def main() -> None:
     )
     print(f"   - Audit initial    : passed={stats['audit']['passed']}, issues={stats['audit']['issues']}")
 
-    if args.pdf:
-        ok = export_pdf_via_word_com(str(fmt_docx), str(fmt_pdf), update_docx=True)
-        engine_used = "Microsoft Word COM"
-        if not ok:
-            ok = export_pdf_via_libreoffice(str(fmt_docx), str(fmt_pdf))
-            engine_used = "LibreOffice"
-        if ok:
-            print(f"OK [PDF ({engine_used})]: {fmt_pdf}")
-            pdf_info = inspect_pdf_summary(str(fmt_pdf))
-            if pdf_info:
-                print(f"   - Số trang PDF     : {pdf_info['page_count']}, trang trắng: {pdf_info['blank_pages']}")
-                for pg in pdf_info["pages"]:
-                    print(f"     * Trang {pg['page']}: {pg['preview']}")
-            post_audit = audit_docx(str(fmt_docx))
-            print(f"   - Audit sau Word   : passed={post_audit['passed']}, issues={post_audit['issues']}")
-        else:
-            print("[!] Không thể xuất PDF (thiếu Word COM / LibreOffice).")
+
+def generate_sample_reports(
+    out_dir: Path,
+    *,
+    export_pdf: bool = False,
+    preset_filter: str = "all",
+    engine: str = "auto",
+    verbose: bool = True,
+) -> Dict[str, Any]:
+    """Sinh file báo cáo mẫu thô và các bản chuẩn hóa theo vn-standard / minimal."""
+    targets = resolve_sample_targets(preset_filter)
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    raw_docx = out_dir / "bao_cao_mau_goc.docx"
+
+    with tempfile.TemporaryDirectory(prefix="sample_report_assets_") as tmp_dir:
+        diagram_png = create_pipeline_diagram(Path(tmp_dir) / "pipeline_diagram.png")
+        build_raw_sample_docx(raw_docx, diagram_png)
+
+    if verbose:
+        print(f"OK [{'Bản gốc thô':<17}]: {raw_docx}")
+
+    variants: Dict[str, Dict[str, Any]] = {}
+
+    if "vn-standard" in targets:
+        vn_docx = out_dir / "bao_cao_mau_chuan.docx"
+        vn_pdf = out_dir / "bao_cao_mau_chuan.pdf"
+        mono_vn_preset = apply_preset_overrides(
+            get_preset("vn-standard"),
+            monochrome=True,
+            h1_border=False,
+        )
+        vn_stats = reformat_docx(
+            input_path=str(raw_docx),
+            output_path=str(vn_docx),
+            preset_name="vn-standard",
+            preset_obj=mono_vn_preset,
+            no_header=True,
+            footer_left="",
+            skip_first_page_hf="auto",
+            engine=engine,
+        )
+        if verbose:
+            _print_variant_stats("Bản vn-standard", vn_docx, vn_stats)
+        vn_pdf_res = (
+            _export_and_verify_pdf(vn_docx, vn_pdf, label="vn-standard", engine=engine)
+            if export_pdf
+            else None
+        )
+        variants["vn-standard"] = {
+            "docx": vn_docx,
+            "pdf": vn_pdf if (vn_pdf_res and vn_pdf_res["exported"]) else None,
+            "stats": vn_stats,
+            "pdf_result": vn_pdf_res,
+        }
+
+    if "minimal" in targets:
+        min_docx = out_dir / "bao_cao_mau_minimal.docx"
+        min_pdf = out_dir / "bao_cao_mau_minimal.pdf"
+        min_stats = reformat_docx(
+            input_path=str(raw_docx),
+            output_path=str(min_docx),
+            preset_name="minimal",
+            skip_first_page_hf="auto",
+            engine=engine,
+        )
+        if verbose:
+            _print_variant_stats("Bản minimal", min_docx, min_stats)
+        min_pdf_res = (
+            _export_and_verify_pdf(min_docx, min_pdf, label="minimal", engine=engine)
+            if export_pdf
+            else None
+        )
+        variants["minimal"] = {
+            "docx": min_docx,
+            "pdf": min_pdf if (min_pdf_res and min_pdf_res["exported"]) else None,
+            "stats": min_stats,
+            "pdf_result": min_pdf_res,
+        }
+
+    return {
+        "raw_docx": raw_docx,
+        "variants": variants,
+    }
+
+
+def main(argv: List[str] = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Tạo bộ file báo cáo mẫu gốc và các bản chuẩn hóa (vn-standard & minimal)."
+    )
+    parser.add_argument(
+        "--out-dir",
+        default=str(ROOT / "examples"),
+        help="Thư mục lưu file mẫu (mặc định: examples/)",
+    )
+    parser.add_argument(
+        "--preset",
+        default="all",
+        help="Preset mẫu cần xuất: all (mặc định, cả 2 preset), vn-standard hoặc minimal (hỗ trợ alias)",
+    )
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "python-docx", "stdlib"],
+        default="auto",
+        help="Động cơ định dạng dùng khi tạo bản chuẩn hóa (mặc định: auto)",
+    )
+    parser.add_argument(
+        "--pdf",
+        action="store_true",
+        help="Cập nhật Mục lục/Field qua Word COM (hoặc LibreOffice) và xuất kèm PDF kiểm chứng.",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        resolve_sample_targets(args.preset)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    generate_sample_reports(
+        Path(args.out_dir),
+        export_pdf=args.pdf,
+        preset_filter=args.preset,
+        engine=args.engine,
+        verbose=True,
+    )
 
 
 if __name__ == "__main__":

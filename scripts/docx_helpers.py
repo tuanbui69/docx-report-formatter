@@ -636,11 +636,12 @@ def setup_header_footer(
 
     # Header
     header = section.header
-    header.is_linked_to_previous = False
     if clear_header or not include_header:
         if clear_header:
+            header.is_linked_to_previous = False
             _clear_header_or_footer_content(header)
     else:
+        header.is_linked_to_previous = False
         _clear_header_or_footer_content(header)
         hp = header.paragraphs[0]
         hp.paragraph_format.space_before = Pt(0)
@@ -659,11 +660,12 @@ def setup_header_footer(
 
     # Footer
     footer = section.footer
-    footer.is_linked_to_previous = False
     if clear_footer or not include_footer:
         if clear_footer:
+            footer.is_linked_to_previous = False
             _clear_header_or_footer_content(footer)
     else:
+        footer.is_linked_to_previous = False
         _clear_header_or_footer_content(footer)
         fp = footer.paragraphs[0]
         fp.paragraph_format.space_before = Pt(4)

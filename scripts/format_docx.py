@@ -948,6 +948,19 @@ def reformat_docx(
                 numbered_start_idx = i
                 break
 
+        # Chụp nhanh trạng thái Header/Footer gốc của từng section trước khi sửa bất kỳ section nào
+        # (tránh việc section sau đang link_to_previous đọc nhầm số trang vừa chèn ở section trước).
+        orig_sec_has_hdr = [hf_part_has_content(s.header) for s in doc.sections]
+        orig_sec_has_ftr = [hf_part_has_content(s.footer) for s in doc.sections]
+        orig_sec_has_fp_hdr = [
+            s.different_first_page_header_footer and hf_part_has_content(s.first_page_header)
+            for s in doc.sections
+        ]
+        orig_sec_has_fp_ftr = [
+            s.different_first_page_header_footer and hf_part_has_content(s.first_page_footer)
+            for s in doc.sections
+        ]
+
         for idx, sec in enumerate(doc.sections):
             sec_printable = sec_printable_widths[idx] if idx < len(sec_printable_widths) else default_printable
             if skip_first_page_hf == "always":
@@ -960,12 +973,8 @@ def reformat_docx(
                 )
 
             if numbered_start_idx is not None and idx < numbered_start_idx:
-                hdr_has_txt = hf_part_has_content(sec.header) or (
-                    sec.different_first_page_header_footer and hf_part_has_content(sec.first_page_header)
-                )
-                ftr_has_txt = hf_part_has_content(sec.footer) or (
-                    sec.different_first_page_header_footer and hf_part_has_content(sec.first_page_footer)
-                )
+                hdr_has_txt = orig_sec_has_hdr[idx] or orig_sec_has_fp_hdr[idx]
+                ftr_has_txt = orig_sec_has_ftr[idx] or orig_sec_has_fp_ftr[idx]
                 do_clr_fm_hdr = clr_header or not hdr_has_txt
                 do_clr_fm_ftr = clr_footer or not ftr_has_txt
                 clear_section_header_footer(
@@ -984,16 +993,16 @@ def reformat_docx(
 
             has_pg_border = sec._sectPr.find(qn("w:pgBorders")) is not None
             sec_hf_empty = (
-                not hf_part_has_content(sec.header)
-                and not hf_part_has_content(sec.footer)
+                not orig_sec_has_hdr[idx]
+                and not orig_sec_has_ftr[idx]
             )
             if idx == 0 and len(doc.sections) > 1 and (has_pg_border or sec_hf_empty) and eff_header_mode != "none":
                 sec.different_first_page_header_footer = True
                 sync_existing_header_footer_fonts(sec, preset)
                 continue
 
-            has_existing_hdr = hf_part_has_content(sec.header)
-            has_existing_ftr = hf_part_has_content(sec.footer)
+            has_existing_hdr = orig_sec_has_hdr[idx]
+            has_existing_ftr = orig_sec_has_ftr[idx]
 
             if clr_header:
                 inc_hdr = False
