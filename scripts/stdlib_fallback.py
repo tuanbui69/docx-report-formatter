@@ -18,7 +18,6 @@ import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from report_presets import (
-    PRESETS,
     ReportPreset,
     compute_cover_section_margins_cm,
     get_preset,
@@ -985,33 +984,13 @@ def _format_data_tbl(tbl_el: ET.Element, preset: ReportPreset, printable_cm: flo
     _set_tbl_fixed_widths(tbl_el, target_widths)
 
     tblPr = _get_or_add(tbl_el, _w("tblPr"))
-    is_horizontal = preset.table_border_style == "horizontal"
-    rule_strong = (preset.colors.muted if preset.monochrome else preset.colors.secondary).lstrip("#")
-    rule_light = preset.colors.border.lstrip("#")
-
     tblBorders = ET.Element(_w("tblBorders"))
-    if is_horizontal:
-        bdr_specs = (
-            ("top", "single", "6", rule_strong),
-            ("left", "none", "0", "auto"),
-            ("bottom", "single", "6", rule_strong),
-            ("right", "none", "0", "auto"),
-            ("insideH", "single", "4", rule_light),
-            ("insideV", "none", "0", "auto"),
-        )
-        for side, b_val, b_sz, b_col in bdr_specs:
-            b = ET.SubElement(tblBorders, _w(side))
-            b.set(_w("val"), b_val)
-            b.set(_w("sz"), b_sz)
-            b.set(_w("space"), "0")
-            b.set(_w("color"), b_col)
-    else:
-        for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-            b = ET.SubElement(tblBorders, _w(side))
-            b.set(_w("val"), "single")
-            b.set(_w("sz"), "4")
-            b.set(_w("space"), "0")
-            b.set(_w("color"), rule_light)
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        b = ET.SubElement(tblBorders, _w(side))
+        b.set(_w("val"), "single")
+        b.set(_w("sz"), "4")
+        b.set(_w("space"), "0")
+        b.set(_w("color"), preset.colors.border.lstrip("#"))
     _set_child_ordered(tblPr, tblBorders, "tblBorders", TBLPR_ORDER)
 
     num_pattern = re.compile(r"^[\+\-]?[\d\s.,]+%?$|^(STT|#)$", re.IGNORECASE)
@@ -1027,23 +1006,6 @@ def _format_data_tbl(tbl_el: ET.Element, preset: ReportPreset, printable_cm: flo
 
         for c_idx, tc in enumerate(tr.findall(_w("tc"))):
             tcPr = _get_or_add(tc, _w("tcPr"))
-            if is_horizontal and is_hdr:
-                tcBorders = ET.Element(_w("tcBorders"))
-                for side, b_val, b_sz, b_col in (
-                    ("top", "single", "6", rule_strong),
-                    ("left", "none", "0", "auto"),
-                    ("bottom", "single", "6", rule_strong),
-                    ("right", "none", "0", "auto"),
-                ):
-                    cb = ET.SubElement(tcBorders, _w(side))
-                    cb.set(_w("val"), b_val)
-                    cb.set(_w("sz"), b_sz)
-                    cb.set(_w("space"), "0")
-                    cb.set(_w("color"), b_col)
-                _set_child_ordered(tcPr, tcBorders, "tcBorders", TCPR_ORDER)
-            else:
-                _remove_children(tcPr, "tcBorders")
-
             vAlign = ET.Element(_w("vAlign"))
             vAlign.set(_w("val"), "center")
             _set_child_ordered(tcPr, vAlign, "vAlign", TCPR_ORDER)
@@ -1246,7 +1208,6 @@ def inspect_docx_stdlib(docx_path: str) -> Dict[str, Any]:
         "has_existing_header_parts": any(n.startswith("word/header") for n in names),
         "has_existing_footer_parts": any(n.startswith("word/footer") for n in names),
         "suggested_preset": "vn-standard",
-        "available_presets": list(PRESETS.keys()),
         "issues": audit["issues"],
     }
 

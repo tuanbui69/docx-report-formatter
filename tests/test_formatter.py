@@ -332,16 +332,11 @@ class DocxFormatterTests(unittest.TestCase):
 
         info = inspect_docx(str(sample_path))
         self.assertEqual(info["suggested_preset"], "vn-standard")
-        self.assertEqual(info["available_presets"], ["vn-standard", "minimal"])
-        info_std = inspect_docx(str(sample_path), engine="stdlib")
-        self.assertEqual(info_std["available_presets"], ["vn-standard", "minimal"])
+        self.assertNotIn("available_presets", info)
         self.assertTrue(any("JUSTIFY" in issue for issue in info["issues"]))
-        for alias in ("minimal", "min", "minimalist", "clean", "simple", "  MIN  "):
-            self.assertEqual(get_preset(alias).name, "minimal")
-        with self.assertRaises(ValueError):
-            get_preset("modern")
-        with self.assertRaises(ValueError):
-            get_preset("vn-admin")
+        for unsupported in ("minimal", "min", "modern", "vn-admin"):
+            with self.assertRaises(ValueError):
+                get_preset(unsupported)
 
     def test_stdlib_fallback_engine_full_core(self) -> None:
         raw_path = self._build_messy_docx("stdlib_raw.docx")
@@ -917,146 +912,6 @@ class DocxFormatterTests(unittest.TestCase):
             hdr2_txt = "".join(p.text for p in d2.sections[0].header.paragraphs).strip()
             self.assertEqual(hdr2_txt, "", f"{eng}: empty header unexpectedly populated with {hdr2_txt!r}")
 
-    def test_minimal_preset_typography_booktabs_and_preset_switching_both_engines(self) -> None:
-        raw_path = self._build_messy_docx("minimal_raw.docx")
-        doc = docx.Document(str(raw_path))
-        # Đổi H1 sang chữ hoa/thường tự nhiên và thêm H3 + trang Ngang để kiểm tra toàn diện
-        for p in doc.paragraphs:
-            if "GIỚI THIỆU TỔNG QUAN" in p.text:
-                p.runs[0].text = "1. Giới thiệu tổng quan hệ thống"
-                break
-        p_h3 = doc.add_paragraph()
-        r_h3 = p_h3.add_run("1.1.1. Phạm vi áp dụng")
-        r_h3.bold = True
-        r_h3.font.color.rgb = RGBColor(0x00, 0x70, 0xC0)
-        doc.save(str(raw_path))
-
-        # File đa section có trang Ngang để kiểm tra bảo toàn Landscape 25.3 cm ở preset minimal
-        land_raw = self.tmp_dir / "minimal_landscape_raw.docx"
-        ldoc = docx.Document()
-        ldoc.add_paragraph("TRANG BÌA TỐI GIẢN", style="Title").alignment = WD_ALIGN_PARAGRAPH.CENTER
-        ldoc.add_section(WD_SECTION.NEW_PAGE)
-        ldoc.add_paragraph("1. Nội dung khổ dọc").runs[0].bold = True
-        sec_land = ldoc.add_section(WD_SECTION.NEW_PAGE)
-        sec_land.orientation = WD_ORIENT.LANDSCAPE
-        sec_land.page_width = Cm(29.7)
-        sec_land.page_height = Cm(21.0)
-        ldoc.add_paragraph("2. Phụ lục bảng ngang tối giản").runs[0].bold = True
-        ltbl = ldoc.add_table(rows=2, cols=3, style="Table Grid")
-        set_table_fixed_widths(ltbl, [4.0, 11.0, 11.0])
-        ltbl.cell(0, 0).text = "STT"
-        ltbl.cell(0, 1).text = "Hạng mục"
-        ltbl.cell(0, 2).text = "Ghi chú"
-        ltbl.cell(1, 0).text = "1"
-        ltbl.cell(1, 1).text = "Bề rộng in khổ ngang"
-        ltbl.cell(1, 2).text = "25.3 cm"
-        ldoc.save(str(land_raw))
-
-        def _caps_enabled(rpr) -> bool:
-            if rpr is None:
-                return False
-            caps_el = rpr.find(qn("w:caps"))
-            if caps_el is None:
-                return False
-            val = (caps_el.get(qn("w:val")) or "1").lower()
-            return val in ("1", "true", "on")
-
-        for eng in ("python-docx", "stdlib"):
-            # Bước A: Định dạng sang vn-standard trước, sau đó chuyển sang minimal để kiểm chứng ghi đè sạch
-            vn_out = self.tmp_dir / f"pre_vn_{eng}.docx"
-            reformat_docx(str(raw_path), str(vn_out), preset_name="vn-standard", engine=eng)
-
-            min_out = self.tmp_dir / f"minimal_{eng}.docx"
-            stats = reformat_docx(str(vn_out), str(min_out), preset_name="minimal", engine=eng)
-            self.assertEqual(stats["preset"], "minimal")
-            self.assertTrue(stats["audit"]["passed"], f"{eng} minimal audit failed: {stats['audit']['issues']}")
-            self.assertEqual(stats["audit"]["sections"][0]["printable_cm"], 16.6)
-
-            land_out = self.tmp_dir / f"minimal_land_{eng}.docx"
-            lstats = reformat_docx(str(land_raw), str(land_out), preset_name="minimal", engine=eng)
-            self.assertTrue(lstats["audit"]["passed"], f"{eng} minimal landscape audit failed: {lstats['audit']['issues']}")
-            self.assertEqual(lstats["audit"]["sections"][1]["printable_cm"], 16.6)
-            self.assertEqual(lstats["audit"]["sections"][2]["orientation"], "landscape")
-            self.assertEqual(lstats["audit"]["sections"][2]["printable_cm"], 25.3)
-
-            out_doc = docx.Document(str(min_out))
-            sec0 = out_doc.sections[0]
-            self.assertAlmostEqual(sec0.top_margin.cm, 2.2, delta=0.05)
-            self.assertAlmostEqual(sec0.bottom_margin.cm, 2.2, delta=0.05)
-            self.assertAlmostEqual(sec0.left_margin.cm, 2.2, delta=0.05)
-            self.assertAlmostEqual(sec0.right_margin.cm, 2.2, delta=0.05)
-
-            # Kiểm tra Heading 1: Arial 15pt, không <w:caps/>, không kẻ dưới
-            h1_p = next(p for p in out_doc.paragraphs if "Giới thiệu tổng quan hệ thống" in p.text)
-            self.assertEqual(h1_p.style.name, "Heading 1")
-            self.assertIsNone(h1_p._p.pPr.find(qn("w:pBdr")), f"{eng}: H1 still has bottom border")
-            self.assertFalse(any(_caps_enabled(r._r.rPr) for r in h1_p.runs), f"{eng}: H1 still has <w:caps/>")
-            h1_rFonts = h1_p.runs[0]._r.rPr.find(qn("w:rFonts"))
-            self.assertEqual(h1_rFonts.get(qn("w:ascii")), "Arial")
-            self.assertEqual(h1_rFonts.get(qn("w:eastAsia")), "Arial")
-            self.assertAlmostEqual(h1_p.runs[0].font.size.pt, 15.0, delta=0.1)
-
-            # Kiểm tra Heading 3: Arial 12pt Bold, không nghiêng
-            h3_p = next(p for p in out_doc.paragraphs if "Phạm vi áp dụng" in p.text)
-            self.assertEqual(h3_p.style.name, "Heading 3")
-            self.assertFalse(bool(h3_p.runs[0].font.italic), f"{eng}: H3 should not be italic in minimal")
-            self.assertAlmostEqual(h3_p.runs[0].font.size.pt, 12.0, delta=0.1)
-
-            # Kiểm tra văn xuôi: Arial 11.5pt, căn trái, không thụt đầu dòng
-            prose_p = next(p for p in out_doc.paragraphs if "Bảng số liệu dưới đây" in p.text)
-            self.assertEqual(prose_p.alignment, WD_ALIGN_PARAGRAPH.LEFT)
-            ind = prose_p.paragraph_format.first_line_indent
-            self.assertTrue(ind is None or abs(ind.cm) < 0.01, f"{eng}: prose has unexpected indent {ind}")
-            self.assertAlmostEqual(prose_p.runs[0].font.size.pt, 11.5, delta=0.1)
-
-            # Kiểm tra toàn bộ màu sắc đều thuộc thang xám đơn sắc
-            body_xml = out_doc.element.body
-            for c_el in body_xml.findall(".//" + qn("w:color")):
-                self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))), f"{eng} chromatic w:color={c_el.get(qn('w:val'))}")
-            for shd_el in body_xml.findall(".//" + qn("w:shd")):
-                self.assertTrue(is_grayscale_hex(shd_el.get(qn("w:fill"))), f"{eng} chromatic w:fill={shd_el.get(qn('w:fill'))}")
-
-            # Kiểm tra bảng dữ liệu kiểu booktabs chỉ kẻ ngang (ẩn left/right/insideV, không tô sọc)
-            data_tbl = out_doc.tables[0]
-            tbl_bdr = data_tbl._tbl.tblPr.find(qn("w:tblBorders"))
-            self.assertIsNotNone(tbl_bdr)
-            self.assertEqual(tbl_bdr.find(qn("w:top")).get(qn("w:val")), "single")
-            self.assertEqual(tbl_bdr.find(qn("w:bottom")).get(qn("w:val")), "single")
-            self.assertEqual(tbl_bdr.find(qn("w:insideH")).get(qn("w:val")), "single")
-            self.assertEqual(tbl_bdr.find(qn("w:left")).get(qn("w:val")), "none")
-            self.assertEqual(tbl_bdr.find(qn("w:right")).get(qn("w:val")), "none")
-            self.assertEqual(tbl_bdr.find(qn("w:insideV")).get(qn("w:val")), "none")
-
-            hdr_tc_pr = data_tbl.cell(0, 0)._tc.tcPr
-            hdr_tc_bdr = hdr_tc_pr.find(qn("w:tcBorders"))
-            self.assertIsNotNone(hdr_tc_bdr)
-            self.assertEqual(hdr_tc_bdr.find(qn("w:bottom")).get(qn("w:val")), "single")
-            self.assertEqual(hdr_tc_bdr.find(qn("w:left")).get(qn("w:val")), "none")
-            self.assertEqual(hdr_tc_pr.find(qn("w:shd")).get(qn("w:fill")).upper(), "FFFFFF")
-            self.assertEqual(data_tbl.cell(1, 0)._tc.tcPr.find(qn("w:shd")).get(qn("w:fill")).upper(), "FFFFFF")
-
-            # Bảng chữ ký không viền vẫn giữ nguyên không viền
-            sig_bdr = out_doc.tables[1]._tbl.tblPr.find(qn("w:tblBorders"))
-            self.assertEqual(sig_bdr.find(qn("w:top")).get(qn("w:val")), "none")
-
-            # Bước B: Chuyển ngược từ minimal về vn-standard xóa sạch tcBorders để khôi phục khung lưới đầy đủ
-            back_vn = self.tmp_dir / f"back_vn_{eng}.docx"
-            reformat_docx(str(min_out), str(back_vn), preset_name="vn-standard", engine=eng)
-            back_doc = docx.Document(str(back_vn))
-            back_tbl = back_doc.tables[0]
-            self.assertEqual(back_tbl._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:insideV")).get(qn("w:val")), "single")
-            self.assertIsNone(back_tbl.cell(0, 0)._tc.tcPr.find(qn("w:tcBorders")))
-
-        # Kiểm tra CLI alias --preset min và cờ --table-borders horizontal
-        cli_min = self.tmp_dir / "cli_min.docx"
-        subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "format_docx.py"), str(raw_path), "-o", str(cli_min), "--preset", "min"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertTrue(audit_docx(str(cli_min))["passed"])
-
     def test_multi_section_linked_header_footer_preservation_and_page_numbers(self) -> None:
         # 1. File đa section (Bìa + Mục lục + Nội dung start=1 + Phụ lục Ngang) chưa có Footer:
         #    chạy mặc định (footer_left=None) phải đánh số trang đầy đủ cho cả Nội dung lẫn Phụ lục Ngang.
@@ -1087,18 +942,17 @@ class DocxFormatterTests(unittest.TestCase):
         doc.add_paragraph("2. Phụ lục khổ ngang").runs[0].bold = True
         doc.save(str(raw_no_hf))
 
-        for preset_name in ("vn-standard", "minimal"):
-            out_no_hf = self.tmp_dir / f"multisec_no_hf_{preset_name}.docx"
-            stats = reformat_docx(str(raw_no_hf), str(out_no_hf), preset_name=preset_name)
-            self.assertTrue(stats["audit"]["passed"])
-            out_doc = docx.Document(str(out_no_hf))
-            for idx in (0, 1):
-                self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
-            for idx in (2, 3):
-                fp = out_doc.sections[idx].footer.paragraphs[0]
-                self.assertIn("Trang", fp.text, f"{preset_name} section {idx} lost page number")
-                instrs = [el.text or "" for el in fp._p.findall(".//" + qn("w:instrText"))]
-                self.assertTrue(any("PAGE" in t for t in instrs), f"{preset_name} section {idx} missing PAGE field")
+        out_no_hf = self.tmp_dir / "multisec_no_hf_vn.docx"
+        stats = reformat_docx(str(raw_no_hf), str(out_no_hf), preset_name="vn-standard")
+        self.assertTrue(stats["audit"]["passed"])
+        out_doc = docx.Document(str(out_no_hf))
+        for idx in (0, 1):
+            self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
+        for idx in (2, 3):
+            fp = out_doc.sections[idx].footer.paragraphs[0]
+            self.assertIn("Trang", fp.text, f"section {idx} lost page number")
+            instrs = [el.text or "" for el in fp._p.findall(".//" + qn("w:instrText"))]
+            self.assertTrue(any("PAGE" in t for t in instrs), f"section {idx} missing PAGE field")
 
         # 2. File đa section có sẵn Header/Footer ở section đầu và section sau kế thừa (link_to_previous=True):
         #    header_mode="auto" phải giữ nguyên Header/Footer kế thừa trên cả hai section.
@@ -1112,13 +966,13 @@ class DocxFormatterTests(unittest.TestCase):
         doc_linked.save(str(raw_linked_hf))
 
         out_linked = self.tmp_dir / "multisec_linked_hf_out.docx"
-        reformat_docx(str(raw_linked_hf), str(out_linked), preset_name="minimal")
+        reformat_docx(str(raw_linked_hf), str(out_linked), preset_name="vn-standard")
         doc_linked_out = docx.Document(str(out_linked))
         for idx in (0, 1):
             self.assertEqual(doc_linked_out.sections[idx].header.paragraphs[0].text, "Header Kế Thừa Đa Section")
             self.assertEqual(doc_linked_out.sections[idx].footer.paragraphs[0].text, "Footer Kế Thừa Đa Section")
 
-    def test_sample_report_generator_both_presets_and_fallback_diagram(self) -> None:
+    def test_sample_report_generator_and_fallback_diagram(self) -> None:
         examples_dir = ROOT / "examples"
         if str(examples_dir) not in sys.path:
             sys.path.insert(0, str(examples_dir))
@@ -1130,61 +984,41 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertTrue(fallback_png.exists())
         self.assertTrue(fallback_png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
-        # Kiểm chứng resolve_sample_targets (all, alias và lỗi tên không hợp lệ)
-        self.assertEqual(create_sample_report.resolve_sample_targets("all"), ["vn-standard", "minimal"])
-        self.assertEqual(create_sample_report.resolve_sample_targets("min"), ["minimal"])
-        self.assertEqual(create_sample_report.resolve_sample_targets("vn"), ["vn-standard"])
-        with self.assertRaises(ValueError):
-            create_sample_report.resolve_sample_targets("invalid-preset")
-
-        # Sinh toàn bộ bộ file mẫu vào thư mục tạm
+        # Sinh bộ file mẫu vào thư mục tạm
         sample_out = self.tmp_dir / "generated_examples"
         gen = create_sample_report.generate_sample_reports(
             sample_out,
             export_pdf=False,
-            preset_filter="all",
             verbose=False,
         )
         raw_docx = gen["raw_docx"]
-        vn_docx = gen["variants"]["vn-standard"]["docx"]
-        min_docx = gen["variants"]["minimal"]["docx"]
+        fmt_docx = gen["fmt_docx"]
         self.assertTrue(raw_docx.exists())
-        self.assertTrue(vn_docx.exists())
-        self.assertTrue(min_docx.exists())
+        self.assertTrue(fmt_docx.exists())
 
         # File mẫu thô phải phản ánh đúng các lỗi cố ý để test --inspect
         raw_audit = audit_docx(str(raw_docx))
         self.assertFalse(raw_audit["passed"])
         self.assertGreaterEqual(len(raw_audit["issues"]), 3)
 
-        # Kiểm tra sâu cả bộ file vừa sinh lẫn bộ file mẫu lưu sẵn trong examples/
-        pairs_to_check = [(vn_docx, min_docx)]
+        # Kiểm tra bản vừa sinh lẫn bản lưu sẵn trong examples/
+        samples_to_check = [fmt_docx]
         committed_vn = examples_dir / "bao_cao_mau_chuan.docx"
-        committed_min = examples_dir / "bao_cao_mau_minimal.docx"
-        if committed_vn.exists() and committed_min.exists():
-            pairs_to_check.append((committed_vn, committed_min))
+        if committed_vn.exists():
+            samples_to_check.append(committed_vn)
 
-        for chuan_path, minimal_path in pairs_to_check:
+        for chuan_path in samples_to_check:
             vn_audit = audit_docx(str(chuan_path))
-            min_audit = audit_docx(str(minimal_path))
             self.assertTrue(vn_audit["passed"], f"vn-standard sample audit failed: {vn_audit['issues']}")
-            self.assertTrue(min_audit["passed"], f"minimal sample audit failed: {min_audit['issues']}")
             self.assertEqual(vn_audit["sections"][2]["printable_cm"], 16.0)
             self.assertEqual(vn_audit["sections"][3]["printable_cm"], 24.7)
-            self.assertEqual(min_audit["sections"][2]["printable_cm"], 16.6)
-            self.assertEqual(min_audit["sections"][3]["printable_cm"], 25.3)
-            self.assertEqual(min_audit["sections"][3]["orientation"], "landscape")
+            self.assertEqual(vn_audit["sections"][3]["orientation"], "landscape")
 
-            d_min = docx.Document(str(minimal_path))
-            # Heading 1 trong bản minimal: Arial 15pt, không <w:caps/>, không pBdr
-            # (khi Word COM lưu lại sau cập nhật TOC, Word có thể lược bỏ rFonts trùng trên style con về Normal)
-            h1_min = next(p for p in d_min.paragraphs if p.style and p.style.name == "Heading 1")
-            self.assertIsNone(h1_min._p.pPr.find(qn("w:pBdr")))
-            h1_style_rpr = h1_min.style.element.rPr
-            self.assertIsNotNone(h1_style_rpr)
-
+            d_vn = docx.Document(str(chuan_path))
+            h1_vn = next(p for p in d_vn.paragraphs if p.style and p.style.name == "Heading 1")
+            self.assertIsNone(h1_vn._p.pPr.find(qn("w:pBdr")))
             eff_ascii = None
-            cur_st = h1_min.style
+            cur_st = h1_vn.style
             while cur_st is not None:
                 st_rpr = cur_st.element.rPr
                 if st_rpr is not None:
@@ -1193,53 +1027,30 @@ class DocxFormatterTests(unittest.TestCase):
                         eff_ascii = rf.get(qn("w:ascii"))
                         break
                 cur_st = cur_st.base_style
-            self.assertEqual(eff_ascii, "Arial")
-
-            st_caps = h1_style_rpr.find(qn("w:caps"))
-            self.assertTrue(st_caps is None or (st_caps.get(qn("w:val")) or "1").lower() in ("0", "false", "off"))
-            for r in h1_min.runs:
-                if r._r.rPr is not None:
-                    rf = r._r.rPr.find(qn("w:rFonts"))
-                    if rf is not None and rf.get(qn("w:ascii")):
-                        self.assertEqual(rf.get(qn("w:ascii")), "Arial")
-                    rcaps = r._r.rPr.find(qn("w:caps"))
-                    self.assertTrue(rcaps is None or (rcaps.get(qn("w:val")) or "1").lower() in ("0", "false", "off"))
-
-            # Bảng dữ liệu đầu tiên (Bảng 1) trong minimal dùng kẻ ngang booktabs & nền trắng
-            data_tbl_min = d_min.tables[2]
-            bdr_min = data_tbl_min._tbl.tblPr.find(qn("w:tblBorders"))
-            self.assertEqual(bdr_min.find(qn("w:top")).get(qn("w:val")), "single")
-            self.assertEqual(bdr_min.find(qn("w:bottom")).get(qn("w:val")), "single")
-            self.assertEqual(bdr_min.find(qn("w:insideH")).get(qn("w:val")), "single")
-            self.assertEqual(bdr_min.find(qn("w:left")).get(qn("w:val")), "none")
-            self.assertEqual(bdr_min.find(qn("w:right")).get(qn("w:val")), "none")
-            self.assertEqual(bdr_min.find(qn("w:insideV")).get(qn("w:val")), "none")
-            self.assertEqual(data_tbl_min.cell(0, 0)._tc.tcPr.find(qn("w:shd")).get(qn("w:fill")).upper(), "FFFFFF")
+            self.assertEqual(eff_ascii, "Times New Roman")
 
             # Bảng chữ ký cuối báo cáo vẫn giữ nguyên không viền
-            sig_tbl_min = d_min.tables[-1]
-            self.assertEqual(sig_tbl_min._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:top")).get(qn("w:val")), "none")
+            sig_tbl = d_vn.tables[-1]
+            self.assertEqual(sig_tbl._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:top")).get(qn("w:val")), "none")
 
             # Cả Section nội dung (2) lẫn Phụ lục khổ ngang (3) đều có số trang ở Footer
             for idx in (2, 3):
-                self.assertIn("Trang", d_min.sections[idx].footer.paragraphs[0].text)
+                self.assertIn("Trang", d_vn.sections[idx].footer.paragraphs[0].text)
 
-            # Toàn bộ màu sắc trong minimal đều thuộc thang xám đơn sắc
-            for c_el in d_min.element.body.findall(".//" + qn("w:color")):
+            # Toàn bộ màu sắc trong bản chuẩn đơn sắc đều thuộc thang xám
+            for c_el in d_vn.element.body.findall(".//" + qn("w:color")):
                 self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))))
-            for shd_el in d_min.element.body.findall(".//" + qn("w:shd")):
+            for shd_el in d_vn.element.body.findall(".//" + qn("w:shd")):
                 self.assertTrue(is_grayscale_hex(shd_el.get(qn("w:fill"))))
 
-        # Kiểm chứng CLI --preset minimal --engine stdlib
-        cli_dir = self.tmp_dir / "cli_examples_min"
+        # Kiểm chứng CLI --engine stdlib
+        cli_dir = self.tmp_dir / "cli_examples_vn"
         subprocess.run(
             [
                 sys.executable,
                 str(examples_dir / "create_sample_report.py"),
                 "--out-dir",
                 str(cli_dir),
-                "--preset",
-                "minimal",
                 "--engine",
                 "stdlib",
             ],
@@ -1248,9 +1059,8 @@ class DocxFormatterTests(unittest.TestCase):
             check=True,
         )
         self.assertTrue((cli_dir / "bao_cao_mau_goc.docx").exists())
-        self.assertTrue((cli_dir / "bao_cao_mau_minimal.docx").exists())
-        self.assertFalse((cli_dir / "bao_cao_mau_chuan.docx").exists())
-        self.assertTrue(audit_docx(str(cli_dir / "bao_cao_mau_minimal.docx"))["passed"])
+        self.assertTrue((cli_dir / "bao_cao_mau_chuan.docx").exists())
+        self.assertTrue(audit_docx(str(cli_dir / "bao_cao_mau_chuan.docx"))["passed"])
 
 
 if __name__ == "__main__":

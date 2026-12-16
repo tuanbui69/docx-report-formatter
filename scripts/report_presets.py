@@ -1,15 +1,12 @@
 """
 report_presets.py
 =================
-Định nghĩa bộ quy chuẩn (presets) định dạng báo cáo Microsoft Word (.docx),
+Định nghĩa bộ quy chuẩn duy nhất (vn-standard) định dạng báo cáo Microsoft Word (.docx),
 bảng màu Navy / đơn sắc (--monochrome) và bộ hàm áp dụng tùy biến linh hoạt + trợ giúp trang bìa.
 
-Các preset hỗ trợ:
-- vn-standard : (Mặc định) Chuẩn báo cáo kỹ thuật / đồ án / chuyên đề tại Việt Nam
+Quy chuẩn mặc định:
+- vn-standard : Chuẩn báo cáo kỹ thuật / đồ án / chuyên đề tại Việt Nam
                 (A4, lề 2-2-3-2 cm, Times New Roman 13pt, thụt đầu dòng 1.0 cm, bảng màu Navy #002060).
-- minimal     : Phong cách tối giản hiện đại
-                (A4, lề đều 2.2 cm, Arial 11.5pt, căn trái không thụt đầu dòng, đơn sắc đen-xám,
-                không ép H1 IN HOA, không kẻ dưới H1, bảng thoáng chỉ kẻ ngang kiểu booktabs).
 """
 
 import re
@@ -92,7 +89,6 @@ class ReportPreset:
     table_font_size_pt: float = 11.5
     table_header_bold: bool = True
     table_stripe: bool = True
-    table_border_style: str = "grid"  # "grid" | "horizontal"
     caption_size_pt: float = 11.5
     caption_italic: bool = True
 
@@ -155,26 +151,6 @@ MONO_COLORS = ColorPalette(
     callout_tip_border="8C8C8C",
 )
 
-MINIMAL_COLORS = ColorPalette(
-    primary="111111",       # Đen dịu tối giản cho Heading 1
-    secondary="1F1F1F",     # Đen than cho Heading 2 & mã nguồn
-    tertiary="333333",      # Xám đậm cho Heading 3
-    text="1F1F1F",          # Đen than tự nhiên cho văn xuôi
-    muted="666666",         # Xám trung tính cho chú thích & Header/Footer
-    border="D9D9D9",        # Xám nhạt thanh mảnh cho đường kẻ ngang bảng
-    table_header_bg="FFFFFF",
-    table_header_fg="111111",
-    table_stripe_bg="FFFFFF",
-    code_bg="F7F7F7",
-    code_border="E0E0E0",
-    callout_note_bg="F7F7F7",
-    callout_note_border="8C8C8C",
-    callout_warn_bg="F7F7F7",
-    callout_warn_border="8C8C8C",
-    callout_tip_bg="F7F7F7",
-    callout_tip_border="8C8C8C",
-)
-
 PRESETS: Dict[str, ReportPreset] = {
     "vn-standard": ReportPreset(
         name="vn-standard",
@@ -201,62 +177,16 @@ PRESETS: Dict[str, ReportPreset] = {
         h2_size_pt=13.5,
         h3_size_pt=13.0,
         table_font_size_pt=11.5,
-        table_border_style="grid",
         caption_size_pt=11.5,
         cover_style="classic_border",
         page_number_label="Trang",
         colors=VN_COLORS,
     ),
-    "minimal": ReportPreset(
-        name="minimal",
-        display_name="Tối giản hiện đại (Đơn sắc / Không chân / Bảng kẻ ngang)",
-        page_width_cm=21.0,
-        page_height_cm=29.7,
-        margin_top_cm=2.2,
-        margin_bottom_cm=2.2,
-        margin_left_cm=2.2,
-        margin_right_cm=2.2,
-        font_body="Arial",
-        font_heading="Arial",
-        font_mono="Consolas",
-        body_size_pt=11.5,
-        line_spacing=1.3,
-        space_before_pt=0.0,
-        space_after_pt=6.0,
-        body_align="left",
-        first_line_indent_cm=0.0,
-        h1_size_pt=15.0,
-        h1_bold=True,
-        h1_uppercase=False,
-        h1_bottom_border=False,
-        h1_space_before_pt=16.0,
-        h1_space_after_pt=6.0,
-        h2_size_pt=13.0,
-        h2_bold=True,
-        h2_space_before_pt=12.0,
-        h2_space_after_pt=4.0,
-        h3_size_pt=12.0,
-        h3_bold=True,
-        h3_italic=False,
-        h3_space_before_pt=8.0,
-        h3_space_after_pt=2.0,
-        table_font_size_pt=10.5,
-        table_header_bold=True,
-        table_stripe=False,
-        table_border_style="horizontal",
-        caption_size_pt=10.5,
-        caption_italic=True,
-        hf_size_pt=9.5,
-        cover_style="minimal_clean",
-        page_number_label="Trang",
-        monochrome=True,
-        colors=MINIMAL_COLORS,
-    ),
 }
 
 
 def get_preset(name: str = "vn-standard") -> ReportPreset:
-    """Lấy preset theo tên (vn-standard, minimal), hỗ trợ các alias ngắn gọn."""
+    """Lấy preset chuẩn duy nhất (vn-standard), hỗ trợ các alias ngắn gọn."""
     aliases = {
         "vn": "vn-standard",
         "standard": "vn-standard",
@@ -264,15 +194,11 @@ def get_preset(name: str = "vn-standard") -> ReportPreset:
         "thesis": "vn-standard",
         "report": "vn-standard",
         "default": "vn-standard",
-        "min": "minimal",
-        "minimalist": "minimal",
-        "clean": "minimal",
-        "simple": "minimal",
     }
     key = aliases.get(name.strip().lower(), name.strip().lower())
     if key not in PRESETS:
         available = ", ".join(PRESETS.keys())
-        raise ValueError(f"Preset không hợp lệ: '{name}'. Các preset hỗ trợ: {available}")
+        raise ValueError(f"Preset không hợp lệ: '{name}'. Skill hiện chỉ hỗ trợ preset: {available}")
     return PRESETS[key]
 
 
@@ -313,7 +239,6 @@ def apply_preset_overrides(
     h1_uppercase: Optional[bool] = None,
     h1_border: Optional[bool] = None,
     monochrome: Optional[bool] = None,
-    table_borders: Optional[str] = None,
 ) -> ReportPreset:
     """Tạo bản sao ReportPreset với các tùy chỉnh người dùng ghi đè lên preset gốc."""
     updates: Dict[str, object] = {}
@@ -370,26 +295,16 @@ def apply_preset_overrides(
     if h1_uppercase is not None:
         updates["h1_uppercase"] = h1_uppercase
 
-    if table_borders is not None:
-        norm_tb = table_borders.strip().lower()
-        if norm_tb not in ("grid", "horizontal"):
-            raise ValueError(
-                f"Kiểu viền bảng không hợp lệ: '{table_borders}'. Chỉ hỗ trợ 'grid' hoặc 'horizontal'."
-            )
-        updates["table_border_style"] = norm_tb
-
     if monochrome is True:
         updates["monochrome"] = True
-        if not preset.monochrome:
-            updates["colors"] = MONO_COLORS
+        updates["colors"] = MONO_COLORS
         updates["table_stripe"] = False
         if h1_border is None:
             updates["h1_bottom_border"] = False
     elif monochrome is False:
         updates["monochrome"] = False
         updates["colors"] = VN_COLORS
-        eff_tb = updates.get("table_border_style", preset.table_border_style)
-        updates["table_stripe"] = eff_tb == "grid"
+        updates["table_stripe"] = True
 
     if h1_border is not None:
         updates["h1_bottom_border"] = h1_border

@@ -723,32 +723,19 @@ def set_table_borders(
     sz: str = "4",
     val: str = "single",
     inside_v: bool = True,
-    outer_sides: bool = True,
-    top_bottom_color_hex: Optional[str] = None,
-    top_bottom_sz: Optional[str] = None,
 ) -> None:
-    """Thiết lập viền bảng thanh mảnh (hỗ trợ khung lưới đầy đủ hoặc chỉ kẻ ngang booktabs)."""
+    """Thiết lập viền bảng thanh mảnh (xóa viền cũ trước khi gán)."""
     tblPr = table._tbl.tblPr
-    clean_color = color_hex.lstrip("#")
-    tb_color = (top_bottom_color_hex or clean_color).lstrip("#")
-    tb_sz = top_bottom_sz or sz
-
-    side_val = val if outer_sides else "none"
-    side_sz = sz if outer_sides else "0"
-    side_col = clean_color if outer_sides else "auto"
-
     v_val = val if inside_v else "none"
     v_sz = sz if inside_v else "0"
-    v_col = clean_color if inside_v else "auto"
-
     borders = parse_xml(
         f'<w:tblBorders {nsdecls("w")}>'
-        f'<w:top w:val="{val}" w:sz="{tb_sz}" w:space="0" w:color="{tb_color}"/>'
-        f'<w:left w:val="{side_val}" w:sz="{side_sz}" w:space="0" w:color="{side_col}"/>'
-        f'<w:bottom w:val="{val}" w:sz="{tb_sz}" w:space="0" w:color="{tb_color}"/>'
-        f'<w:right w:val="{side_val}" w:sz="{side_sz}" w:space="0" w:color="{side_col}"/>'
-        f'<w:insideH w:val="{val}" w:sz="{sz}" w:space="0" w:color="{clean_color}"/>'
-        f'<w:insideV w:val="{v_val}" w:sz="{v_sz}" w:space="0" w:color="{v_col}"/>'
+        f'<w:top w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color_hex}"/>'
+        f'<w:left w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color_hex}"/>'
+        f'<w:bottom w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color_hex}"/>'
+        f'<w:right w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color_hex}"/>'
+        f'<w:insideH w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color_hex}"/>'
+        f'<w:insideV w:val="{v_val}" w:sz="{v_sz}" w:space="0" w:color="{color_hex}"/>'
         f'</w:tblBorders>'
     )
     set_xml_child_ordered(tblPr, borders, "tblBorders", TBLPR_ORDER)
@@ -906,23 +893,7 @@ def format_data_table(
             col_widths_cm = [round(w * scale, 2) for w in col_widths_cm]
 
     set_table_fixed_widths(table, col_widths_cm)
-    is_horizontal = preset.table_border_style == "horizontal"
-    rule_strong = (
-        preset.colors.muted if preset.monochrome else preset.colors.secondary
-    ).lstrip("#")
-    if is_horizontal:
-        set_table_borders(
-            table,
-            color_hex=preset.colors.border,
-            sz="4",
-            val="single",
-            inside_v=False,
-            outer_sides=False,
-            top_bottom_color_hex=rule_strong,
-            top_bottom_sz="6",
-        )
-    else:
-        set_table_borders(table, color_hex=preset.colors.border, sz="4", val="single", inside_v=True)
+    set_table_borders(table, color_hex=preset.colors.border, sz="4", val="single", inside_v=True)
 
     num_pattern = re.compile(r"^[\+\-]?[\d\s.,]+%?$|^(STT|#)$", re.IGNORECASE)
 
@@ -939,20 +910,6 @@ def format_data_table(
 
             cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
             set_cell_margins(cell, top=90, bottom=90, left=120, right=120)
-
-            tcPr_cell = cell._tc.get_or_add_tcPr()
-            if is_horizontal and is_hdr:
-                hdr_tc_bdr = parse_xml(
-                    f'<w:tcBorders {nsdecls("w")}>'
-                    f'<w:top w:val="single" w:sz="6" w:space="0" w:color="{rule_strong}"/>'
-                    f'<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-                    f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="{rule_strong}"/>'
-                    f'<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-                    f'</w:tcBorders>'
-                )
-                set_xml_child_ordered(tcPr_cell, hdr_tc_bdr, "tcBorders", TCPR_ORDER)
-            else:
-                remove_xml_child(tcPr_cell, "tcBorders")
 
             if is_hdr:
                 set_cell_background(cell, preset.colors.table_header_bg)
