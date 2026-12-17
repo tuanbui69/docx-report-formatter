@@ -36,7 +36,7 @@ PAGE_NUMBER_FORMATS: Tuple[str, ...] = (
 
 # (pos, format, size_pt, italic, use_muted, frontmatter_roman)
 PAGE_NUMBER_STYLE_DEFAULTS: Dict[str, Tuple[str, str, float, bool, bool, bool]] = {
-    "vn-footer": ("footer-right", "page-of-total", 10.0, True, True, False),
+    "vn-footer": ("footer-center", "number", 10.0, True, True, False),
     "nd30": ("header-center", "number", 13.0, False, False, False),
     "thesis": ("footer-center", "number", 12.0, False, False, True),
 }
@@ -124,8 +124,8 @@ class ReportPreset:
     hf_size_pt: float = 10.0
     cover_style: str = "classic_border"
     page_number_style: str = "vn-footer"
-    page_number_pos: str = "footer-right"
-    page_number_format: str = "page-of-total"
+    page_number_pos: str = "footer-center"
+    page_number_format: str = "number"
     page_number_label: str = "Trang"
     page_number_size_pt: float = 10.0
     page_number_italic: bool = True

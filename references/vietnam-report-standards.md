@@ -20,14 +20,14 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 | **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` *(đơn sắc: `#1F1F1F`)* |
 | **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` *(đơn sắc: `#1F1F1F`)* |
 | **Bảng dữ liệu** | `11.5 pt`, Header nền `#E8EEF5`, chữ `#002060` Bold, xen kẽ `#F8FAFC`, viền `#A6B1C2` *(đơn sắc: nền `#F2F2F2`, chữ `#1F1F1F`, tắt xen kẽ, viền `#8C8C8C`)* |
-| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, giữ nguyên nội dung tùy chỉnh cũ nếu có và đánh số `Trang X / Y` khi Footer trống (hỗ trợ `--page-number-style nd30|thesis`, 6 vị trí Header/Footer, 5 định dạng số trang và tiền nội dung La Mã) |
+| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, giữ nguyên nội dung tùy chỉnh cũ nếu có và đánh số trang căn giữa (`1, 2, 3`) khi Footer trống hoặc chỉ chứa số trang cũ (hỗ trợ `--page-number-style nd30|thesis`, 6 vị trí Header/Footer, 5 định dạng số trang và tiền nội dung La Mã) |
 
 ---
 
 ## 2. Quy Tắc Bảo Toàn Cấu Trúc Tài Liệu Có Sẵn
 
 > **Nguyên tắc cốt lõi — Chỉ định dạng, không thay đổi nội dung:**
-> Skill chỉ chuẩn hóa thuộc tính trình bày (typography, lề, giãn dòng, thụt đầu dòng, style, viền/nền bảng, co giãn ảnh) mà không sửa ký tự chữ gốc, không xóa đoạn văn bản hoặc dòng trống có sẵn, và không tự thêm hay ghi đè nội dung Header/Footer ở chế độ mặc định (`header_mode="auto"`). Heading 1 hiển thị IN HOA bằng thuộc tính OOXML `<w:caps/>` (kể cả style `Heading 1` và `TOC 1` nếu có Mục lục) nên nội dung văn bản gốc được giữ nguyên 100%.
+> Skill chỉ chuẩn hóa thuộc tính trình bày (typography, lề, giãn dòng, thụt đầu dòng, style, viền/nền bảng, co giãn ảnh) mà không sửa ký tự chữ gốc, không xóa đoạn văn bản hoặc dòng trống có sẵn, và không tự thêm chữ tùy chỉnh hay ghi đè nội dung Header/Footer có sẵn ở chế độ mặc định (`header_mode="auto"` — chỉ đánh số trang vào vùng trống hoặc vùng chỉ có số trang cũ). Heading 1 hiển thị IN HOA bằng thuộc tính OOXML `<w:caps/>` (kể cả style `Heading 1` và `TOC 1` nếu có Mục lục) nên nội dung văn bản gốc được giữ nguyên 100%.
 
 1. **Tự tạo Style thiếu & giữ liên kết Mục lục:**
    - Nếu tài liệu gốc (từ Google Docs, WPS, LibreOffice hoặc chuyển đổi PDF) chưa có Style `Heading 1`, `Heading 2`, `Heading 3`, bộ định dạng tự khởi tạo Style kèm `<w:outlineLvl>` để Word nhận diện đúng trong Navigation Pane và Mục lục.

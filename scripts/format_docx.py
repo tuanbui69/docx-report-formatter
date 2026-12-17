@@ -1244,7 +1244,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--page-number-style",
         choices=list(PAGE_NUMBER_STYLES),
         default=None,
-        help="Mẫu đánh số trang nhanh: vn-footer (mặc định), nd30 (Header giữa 13pt, ẩn trang 1), thesis (Footer giữa 12pt + La Mã tiền nội dung)",
+        help="Mẫu đánh số trang nhanh: vn-footer (mặc định: Footer giữa 10pt nghiêng), nd30 (Header giữa 13pt, ẩn trang 1), thesis (Footer giữa 12pt + La Mã tiền nội dung)",
     )
     parser.add_argument(
         "--page-number-pos",

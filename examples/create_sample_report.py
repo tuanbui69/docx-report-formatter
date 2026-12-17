@@ -164,7 +164,7 @@ def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
             "lines": [
                 "• Kiểm tra bề rộng bảng/ảnh",
                 "• Rà soát đoạn JUSTIFY sạch \\n",
-                "• Cập nhật Mục lục & Trang X / Y",
+                "• Cập nhật Mục lục & đánh số trang",
                 "• Lưu <ten>_formatted.docx",
                 "• Tùy chọn xuất PDF kiểm chứng",
             ],
@@ -609,7 +609,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         ("4", "Văn xuôi nội dung", "13.0 pt, giãn dòng 1.3, thụt đầu dòng 1.0 cm, JUSTIFY", "Dải chuẩn 13–14 pt, lùi đầu dòng 1–1.27 cm"),
         ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#1F1F1F)", "Tạo outlineLvl hỗ trợ Mục lục tự động"),
         ("6", "Bảng biểu & Chú thích", "Bảng 11.5 pt (tiêu đề #F2F2F2, không kẻ sọc); Caption 11.5 pt Italic", "Lặp tiêu đề tblHeader; chống vỡ dòng cantSplit"),
-        ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang chỉ đánh số Trang 1, 2... (10.0 pt)", "Ẩn trên trang bìa & Mục lục; đánh số từ nội dung"),
+        ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang đánh số căn giữa 1, 2... (10.0 pt)", "Ẩn trên trang bìa & Mục lục; đánh số từ nội dung"),
     ]
     tbl1 = doc.add_table(rows=len(tbl1_rows), cols=4, style="Table Grid")
     set_table_fixed_widths(tbl1, [5.0, 5.0, 5.0, 5.0])
@@ -703,7 +703,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         ("2", "Lề trang (cm)", "Trên 2.0; Dưới 2.0; Trái 3.0; Phải 2.0", "Trên/Dưới 2.0–2.5; Trái 3.0–3.5; Phải 1.5–2.0", "Trái/Trên ≥ 2.5; Phải/Dưới ≥ 2.0", "Đủ khoảng trống đóng gáy"),
         ("3", "Phông & bộ mã", "Times New Roman (4 vùng Unicode)", "Times New Roman Unicode (TCVN 6909:2001)", "Phông tiếng Việt Unicode thông dụng", "Xóa w:*Theme tránh nhảy font"),
         ("4", "Cỡ chữ & giãn dòng", "13.0 pt; giãn dòng 1.3; cách sau 6.0 pt", "Cỡ 13–14 pt; giãn đơn đến 1.5; cách ≥ 6 pt", "Cỡ chữ rõ ràng; giãn dòng 1.5 lines", "Tối ưu đọc màn hình và bản in"),
-        ("5", "Đánh số trang", "Footer: Trang X (10.0 pt), bắt đầu từ nội dung", "Header giữa trang: số Ả Rập 13–14 pt, ẩn trang 1", "Đánh số liên tục bằng chữ số Ả Rập", "Ẩn trên trang bìa và Mục lục"),
+        ("5", "Đánh số trang", "Footer giữa: số 1, 2... (10.0 pt), bắt đầu từ nội dung", "Header giữa trang: số Ả Rập 13–14 pt, ẩn trang 1", "Đánh số liên tục bằng chữ số Ả Rập", "Ẩn trên trang bìa và Mục lục"),
     ]
     tbl3 = doc.add_table(rows=len(tbl3_rows), cols=6, style="Table Grid")
     set_table_fixed_widths(tbl3, [4.6, 4.6, 4.6, 4.6, 4.6, 4.6])

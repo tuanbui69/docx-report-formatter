@@ -47,14 +47,14 @@ Skill sử dụng **một preset chuẩn duy nhất** `vn-standard` cho báo cá
 | **Văn xuôi** | `13.0 pt`, giãn dòng `1.3`, cách đoạn sau `6.0 pt`, thụt đầu dòng `1.0 cm`, căn đều `JUSTIFY`, màu `#1F1F1F` |
 | **Heading 1 / 2 / 3** | H1 `15 pt` Bold `<w:caps/>` (hiển thị IN HOA, giữ nguyên chữ gốc) `#002060` kẻ dưới · H2 `13.5 pt` Bold `#1F497D` · H3 `13 pt` Bold Italic `#2E5A88` |
 | **Bảng & Chú thích** | `11.5 pt`, header nền `#E8EEF5` chữ `#002060` Bold, xen kẽ `#F8FAFC` · Caption `11.5 pt` Italic |
-| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, giữ nguyên nội dung Header/Footer có sẵn (không tự chèn tiêu đề chương), chỉ thêm số trang `Trang X / Y` khi Footer trống (trừ `--no-footer`) |
+| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, giữ nguyên nội dung Header/Footer có sẵn (không tự chèn tiêu đề chương), chỉ đánh số trang căn giữa ở Footer (`1, 2, 3`) khi Footer trống hoặc chỉ có số trang cũ (trừ `--no-footer`) |
 
 ### Các cờ tùy biến ghi đè (khi người dùng có yêu cầu riêng)
 - **Font & cỡ chữ:** `--font "Arial"`, `--font-body "..."`, `--font-heading "..."`, `--font-mono "..."`, `--size 12`
 - **Lề & giãn cách:** `--margins "2.0"` hoặc `--margins "2.0,2.0,3.0,2.0"` (`Top,Bottom,Left,Right` cm), `--line-spacing 1.5`, `--space-after 6`, `--align justify|left`, `--indent 1.0`
 - **Tiêu đề Heading & Màu sắc:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-detect-headings`, `--monochrome` (đơn sắc đen trắng trang nhã, bỏ tô màu/kẻ sọc)
 - **Header / Footer:** `--keep-hf` (giữ nguyên nội dung cũ, chỉ đồng bộ font), `--no-header`, `--no-footer`, `--header-mode auto|keep|none`, `--header-left "..."`, `--header-right "..."`, `--footer-left "..."`, `--skip-first-page-hf auto|always|never`
-- **Đánh số trang:** `--page-number-style vn-footer|nd30|thesis` (`vn-footer`: Footer phải `Trang X / Y` `10pt` nghiêng; `nd30`: Header giữa `13pt` đứng theo Nghị định 30, ẩn trang 1; `thesis`: Footer giữa `12pt` đứng, tiền nội dung La Mã `i, ii, iii`, nội dung chính từ `1`), `--page-number-pos footer-right|footer-center|footer-left|header-center|header-right|header-left|none`, `--page-number-format page-of-total|page|number|x-of-y|dash`, `--page-number-label "Trang"`, `--page-number-size 12`, `--page-number-italic` / `--no-page-number-italic`, `--frontmatter-roman` / `--no-frontmatter-roman`, `--page-start-section <idx>` (0-based khớp `--inspect`), `--no-page-numbers`, `--force-page-numbers`
+- **Đánh số trang:** `--page-number-style vn-footer|nd30|thesis` (`vn-footer`: Footer giữa chỉ số `1, 2, 3` `10pt` nghiêng; `nd30`: Header giữa `13pt` đứng theo Nghị định 30, ẩn trang 1; `thesis`: Footer giữa `12pt` đứng, tiền nội dung La Mã `i, ii, iii`, nội dung chính từ `1`), `--page-number-pos footer-right|footer-center|footer-left|header-center|header-right|header-left|none`, `--page-number-format page-of-total|page|number|x-of-y|dash`, `--page-number-label "Trang"`, `--page-number-size 12`, `--page-number-italic` / `--no-page-number-italic`, `--frontmatter-roman` / `--no-frontmatter-roman`, `--page-start-section <idx>` (0-based khớp `--inspect`), `--no-page-numbers`, `--force-page-numbers`
 - **Luồng xử lý & Xuất bản:** `--in-place` (ghi đè file gốc), `--engine auto|python-docx|stdlib`, `--pdf [duong_dan]` (xuất thêm PDF qua Word COM hoặc LibreOffice), `--no-update-docx`
 
 ---

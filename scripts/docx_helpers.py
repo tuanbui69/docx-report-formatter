@@ -797,7 +797,7 @@ def setup_header_footer(
     clear_footer: bool = False,
     show_total_pages: bool = True,
     header_pn_slot: Optional[str] = None,
-    footer_pn_slot: Optional[str] = "right",
+    footer_pn_slot: Optional[str] = "center",
     clear_first_page_header: Optional[bool] = None,
     clear_first_page_footer: Optional[bool] = None,
 ) -> None:

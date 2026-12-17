@@ -740,13 +740,13 @@ class DocxFormatterTests(unittest.TestCase):
             self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
             self.assertFalse(out_doc.sections[idx].footer.is_linked_to_previous)
 
-        # Nội dung (sec2) và Phụ lục (sec3): không header, chân trang chỉ có "Trang <PAGE>" căn phải
+        # Nội dung (sec2) và Phụ lục (sec3): không header, chân trang chỉ có "<PAGE>" căn giữa
         for idx in (2, 3):
             sec = out_doc.sections[idx]
             self.assertEqual("".join(p.text.strip() for p in sec.header.paragraphs), "")
             fp = sec.footer.paragraphs[0]
-            self.assertEqual(fp.alignment, WD_ALIGN_PARAGRAPH.RIGHT)
-            self.assertIn("Trang", fp.text)
+            self.assertEqual(fp.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertNotIn("Trang", fp.text)
             self.assertNotIn("/", fp.text)
             instrs = [el.text or "" for el in fp._p.findall(".//" + qn("w:instrText"))]
             self.assertTrue(any("PAGE" in t for t in instrs))
@@ -951,7 +951,8 @@ class DocxFormatterTests(unittest.TestCase):
             self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
         for idx in (2, 3):
             fp = out_doc.sections[idx].footer.paragraphs[0]
-            self.assertIn("Trang", fp.text, f"section {idx} lost page number")
+            self.assertEqual(fp.alignment, WD_ALIGN_PARAGRAPH.CENTER, f"section {idx} should center page number")
+            self.assertNotIn("Trang", fp.text, f"section {idx} should not include 'Trang'")
             instrs = [el.text or "" for el in fp._p.findall(".//" + qn("w:instrText"))]
             self.assertTrue(any("PAGE" in t for t in instrs), f"section {idx} missing PAGE field")
 
@@ -1034,9 +1035,14 @@ class DocxFormatterTests(unittest.TestCase):
             sig_tbl = d_vn.tables[-1]
             self.assertEqual(sig_tbl._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:top")).get(qn("w:val")), "none")
 
-            # Cả Section nội dung (2) lẫn Phụ lục khổ ngang (3) đều có số trang ở Footer
+            # Cả Section nội dung (2) lẫn Phụ lục khổ ngang (3) đều có số trang căn giữa ở Footer (chỉ hiện số)
             for idx in (2, 3):
-                self.assertIn("Trang", d_vn.sections[idx].footer.paragraphs[0].text)
+                fp_vn = d_vn.sections[idx].footer.paragraphs[0]
+                self.assertEqual(fp_vn.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+                self.assertNotIn("Trang", fp_vn.text)
+                self.assertTrue(
+                    any("PAGE" in (el.text or "") for el in fp_vn._p.findall(".//" + qn("w:instrText")))
+                )
 
             # Toàn bộ màu sắc trong bản chuẩn đơn sắc đều thuộc thang xám
             for c_el in d_vn.element.body.findall(".//" + qn("w:color")):
@@ -1064,7 +1070,12 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertTrue(audit_docx(str(cli_dir / "bao_cao_mau_chuan.docx"))["passed"])
         d_cli_stdlib = docx.Document(str(cli_dir / "bao_cao_mau_chuan.docx"))
         for idx in (2, 3):
-            self.assertIn("Trang", d_cli_stdlib.sections[idx].footer.paragraphs[0].text)
+            fp_cli_std = d_cli_stdlib.sections[idx].footer.paragraphs[0]
+            self.assertEqual(fp_cli_std.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertNotIn("Trang", fp_cli_std.text)
+            self.assertTrue(
+                any("PAGE" in (el.text or "") for el in fp_cli_std._p.findall(".//" + qn("w:instrText")))
+            )
 
     def test_page_number_style_nd30_both_engines(self) -> None:
         # 1. Tài liệu 1 section không có Header/Footer XML gốc: nd30 tự ẩn trang 1, đánh số 13pt đứng ở Header giữa
@@ -1111,7 +1122,7 @@ class DocxFormatterTests(unittest.TestCase):
             )
             self.assertFalse(docx.Document(str(out_never)).sections[0].different_first_page_header_footer)
 
-        # 2. Chuyển từ file đã có Footer "Trang 1 / 2" (page_number_only) sang nd30:
+        # 2. Chuyển từ file đã có Footer số trang mặc định (page_number_only) sang nd30:
         #    số trang chuyển lên Header giữa và xóa sạch số trang cũ ở Footer
         pre_vn = self.tmp_dir / "pre_vn_footer.docx"
         reformat_docx(str(raw_1sec), str(pre_vn), preset_name="vn-standard", engine="python-docx")
@@ -1311,7 +1322,7 @@ class DocxFormatterTests(unittest.TestCase):
             d_sc = docx.Document(str(out_sc))
             self.assertTrue(d_sc.sections[0].different_first_page_header_footer, f"{eng}: 1-sec cover should hide page 1")
 
-        # 4. Kiểm tra CLI truyền đầy đủ cờ đánh số trang mới
+        # 4. Kiểm tra CLI truyền đầy đủ cờ đánh số trang mới (và kiểm chứng page-of-total ở footer-right)
         cli_out = self.tmp_dir / "cli_pn_out.docx"
         subprocess.run(
             [
@@ -1340,6 +1351,28 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertEqual(fp_cli.alignment, WD_ALIGN_PARAGRAPH.LEFT)
         self.assertIn("Page", fp_cli.text)
         self.assertNotIn("/", fp_cli.text)
+
+        cli_pot_out = self.tmp_dir / "cli_pot_out.docx"
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "format_docx.py"),
+                str(raw_sdt),
+                "-o",
+                str(cli_pot_out),
+                "--page-number-pos",
+                "footer-right",
+                "--page-number-format",
+                "page-of-total",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        fp_pot = docx.Document(str(cli_pot_out)).sections[0].footer.paragraphs[0]
+        self.assertEqual(fp_pot.alignment, WD_ALIGN_PARAGRAPH.RIGHT)
+        self.assertIn("Trang", fp_pot.text)
+        self.assertIn("/", fp_pot.text)
 
 
 
