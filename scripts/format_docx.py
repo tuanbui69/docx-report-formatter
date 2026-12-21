@@ -5,13 +5,14 @@ Công cụ chuẩn hóa định dạng toàn diện cho tài liệu Microsoft Wo
 theo nguyên tắc chỉ định dạng, không sửa đổi nội dung văn bản gốc:
 - Khổ giấy A4, lề chuẩn vn-standard (giữ nguyên hướng trang Ngang nếu có)
 - Đồng bộ font chữ Unicode 4 vùng (ascii, hAnsi, cs, eastAsia), xóa theme font ẩn
-- Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/>, tự tạo Style nếu file gốc thiếu)
+- Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/>, tự tạo Style nếu file gốc thiếu),
+  chuẩn hóa TOC 1–3, TableofFigures & chú thích SEQ, tự động sang trang mục lớn (--section-page-break)
 - Bảo vệ trang bìa (Title/Subtitle, khung viền offsetFrom='page', neo ngày tháng cuối bìa) và danh sách
 - Hỗ trợ bảng màu học thuật Navy (#002060) hoặc chế độ đơn sắc (--monochrome)
 - Chuẩn hóa bảng dữ liệu khớp bề rộng vùng in của từng section (tblHeader, cantSplit)
 - Co giãn ảnh tràn lề giữ tỷ lệ, tách ngắt dòng mềm (\\n / <w:br/>) trong đoạn căn đều
-- Giữ nguyên Header/Footer tùy chỉnh có sẵn, đánh số trang linh hoạt (--page-number-style vn-footer|nd30|thesis,
-  6 vị trí, 5 định dạng, La Mã tiền nội dung, --page-start-section) và hỗ trợ xuất PDF (--pdf)
+- Giữ nguyên Header/Footer tùy chỉnh có sẵn; mặc định đánh số La Mã tiền nội dung & Ả Rập nội dung
+  chính, hỗ trợ --page-number-style (vn-footer|nd30|thesis), 6 vị trí, 5 định dạng và xuất PDF (--pdf)
 - Tự động kiểm tra cấu trúc (audit) sau khi xuất file và dự phòng Python thuần đầy đủ (stdlib_fallback.py)
 
 Cách dùng:
@@ -45,8 +46,11 @@ from report_presets import (
     detect_single_section_cover,
     get_preset,
     is_cover_location_date,
+    is_frontmatter_heading_text,
     is_grayscale_hex,
+    is_major_unnumbered_heading,
     is_non_indented_list_like,
+    paragraph_page_break_flags,
     parse_margins,
 )
 
@@ -75,6 +79,7 @@ try:
         section_is_landscape,
         set_paragraph_bottom_border,
         set_paragraph_bottom_frame,
+        set_paragraph_page_break_before,
         set_run_font,
         set_section_pg_num_type,
         set_table_fixed_widths,
@@ -181,6 +186,19 @@ def _paragraph_has_drawing(paragraph) -> bool:
 def _paragraph_has_field(paragraph) -> bool:
     el = paragraph._p
     return el.find(".//" + qn("w:fldChar")) is not None or el.find(".//" + qn("w:fldSimple")) is not None
+
+
+def _paragraph_field_instrs(paragraph) -> List[str]:
+    el = paragraph._p
+    instrs: List[str] = []
+    for instr in el.findall(".//" + qn("w:instrText")):
+        if instr.text:
+            instrs.append(instr.text)
+    for fld in el.findall(".//" + qn("w:fldSimple")):
+        raw = fld.get(qn("w:instr"))
+        if raw:
+            instrs.append(raw)
+    return instrs
 
 
 def _paragraph_has_hyperlink(paragraph) -> bool:
@@ -659,6 +677,7 @@ def reformat_docx(
         "sections": len(doc.sections),
         "headings_formatted": 0,
         "headings_promoted": 0,
+        "section_page_breaks": 0,
         "paragraphs_formatted": 0,
         "justified_splits": 0,
         "captions_formatted": 0,
@@ -714,9 +733,25 @@ def reformat_docx(
         has_pg_border = sec0._sectPr.find(qn("w:pgBorders")) is not None
         sec0_non_empty = [
             p for p in doc.paragraphs
-            if p_sec_map.get(p._p) == 0 and p.text.strip()
+            if p_sec_map.get(p._p) == 0 and (p.text.strip() or _paragraph_has_field(p))
         ]
-        cover_section_active = has_pg_border or len(sec0_non_empty) <= 25
+        sec0_has_title = any(
+            ((p.style.name if p.style else "").strip().lower() in ("title", "subtitle", "tiêu đề", "phụ đề"))
+            for p in sec0_non_empty
+        )
+        sec0_looks_frontmatter = any(
+            (
+                _paragraph_has_field(p)
+                and any("TOC" in ins.upper() for ins in _paragraph_field_instrs(p))
+            )
+            or is_frontmatter_heading_text(p.text)
+            for p in sec0_non_empty
+        )
+        cover_section_active = (
+            has_pg_border
+            or sec0_has_title
+            or (len(sec0_non_empty) <= 25 and not sec0_looks_frontmatter)
+        )
 
     if cover_section_active:
         sec0 = doc.sections[0]
@@ -772,30 +807,73 @@ def reformat_docx(
                                 collapse_empty_paragraph(tail_p)
 
     # 3. Duyệt & chuẩn hóa toàn bộ đoạn văn bản
+    p_after_nonempty_tbl = set()
+    saw_nonempty_tbl = False
+    for ch in list(doc.element.body):
+        if ch.tag == qn("w:tbl"):
+            if (
+                any((t.text or "").strip() for t in ch.findall(".//" + qn("w:t")))
+                or ch.find(".//" + qn("w:drawing")) is not None
+                or ch.find(".//" + qn("w:pict")) is not None
+            ):
+                saw_nonempty_tbl = True
+        elif ch.tag == qn("w:p") and saw_nonempty_tbl:
+            p_after_nonempty_tbl.add(ch)
+            saw_nonempty_tbl = False
+
+    prev_sec_idx: Optional[int] = None
+    seen_major_in_section = False
+    pending_page_break = False
+
     for p in doc.paragraphs:
         sec_idx = p_sec_map.get(p._p, max(0, len(sec_printable_widths) - 1))
+        if sec_idx != prev_sec_idx:
+            prev_sec_idx = sec_idx
+            seen_major_in_section = False
+            pending_page_break = False
+        elif p._p in p_after_nonempty_tbl:
+            pending_page_break = False
+
         sec_printable = sec_printable_widths[sec_idx] if sec_idx < len(sec_printable_widths) else default_printable
+        has_p_content, starts_br, ends_br = paragraph_page_break_flags(p._p)
 
         if _paragraph_has_drawing(p):
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             if not _paragraph_is_list(p):
                 p.paragraph_format.first_line_indent = Cm(0)
             stats["images_resized"] += _clamp_paragraph_images(p, sec_printable)
+            pending_page_break = ends_br
             continue
 
         if _paragraph_has_field(p):
-            for instr in p._p.findall(".//" + qn("w:instrText")):
-                if "TOC" in (instr.text or "").upper():
-                    if 0 <= sec_idx < len(section_has_toc):
-                        section_has_toc[sec_idx] = True
-                    break
-            for r in p.runs:
-                if not _is_mono_run(r):
-                    set_run_font(r, preset.font_body)
-            continue
+            instrs = _paragraph_field_instrs(p)
+            has_toc_instr = any("TOC" in ins.upper() for ins in instrs)
+            if has_toc_instr and 0 <= sec_idx < len(section_has_toc):
+                section_has_toc[sec_idx] = True
+            has_seq_instr = any("SEQ" in ins.upper() for ins in instrs)
+            cand_txt = p.text.strip()
+            is_seq_caption = (
+                not has_toc_instr
+                and has_seq_instr
+                and not (cover_section_active and sec_idx == 0)
+                and bool(CAPTION_RE.match(cand_txt))
+                and len(cand_txt) <= 220
+            )
+            if not is_seq_caption:
+                for r in p.runs:
+                    if not _is_mono_run(r):
+                        set_run_font(r, preset.font_body)
+                if has_toc_instr:
+                    seen_major_in_section = True
+                pending_page_break = ends_br
+                continue
 
         text = p.text.strip()
         if not text:
+            if ends_br:
+                pending_page_break = True
+            elif has_p_content:
+                pending_page_break = False
             continue
 
         sname = (p.style.name if p.style else "").strip().lower()
@@ -835,6 +913,14 @@ def reformat_docx(
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
             if h_level == 1:
+                if seen_major_in_section:
+                    if preset.section_page_break:
+                        if not pending_page_break and not starts_br:
+                            set_paragraph_page_break_before(p, True)
+                            stats["section_page_breaks"] += 1
+                    else:
+                        set_paragraph_page_break_before(p, False)
+                seen_major_in_section = True
                 for r in p.runs:
                     set_run_font(
                         r,
@@ -855,6 +941,7 @@ def reformat_docx(
                 for r in p.runs:
                     set_run_font(r, preset.font_heading, preset.h3_size_pt, bold=preset.h3_bold, italic=preset.h3_italic, color_hex=preset.colors.tertiary)
             stats["headings_formatted"] += 1
+            pending_page_break = ends_br
             continue
 
         # Kiểm tra Caption (Hình X / Bảng X)
@@ -879,13 +966,43 @@ def reformat_docx(
                     color_hex=preset.colors.muted,
                 )
             stats["captions_formatted"] += 1
+            pending_page_break = ends_br
             continue
 
         # Đoạn văn bản thường (bảo vệ căn giữa/phải, Title/Subtitle, trang bìa và danh sách numPr)
         is_centered_or_right = p.alignment in (WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT)
         is_list_para = _paragraph_is_list(p)
+        run_sizes = [r.font.size.pt for r in p.runs if r.font.size is not None]
+        max_run_pt = max(run_sizes) if run_sizes else None
+        is_major_unnumbered = (
+            not in_cover_sec
+            and not is_title_style
+            and not is_list_para
+            and is_major_unnumbered_heading(
+                text,
+                is_all_bold=_paragraph_is_all_bold(p),
+                is_centered=(p.alignment == WD_ALIGN_PARAGRAPH.CENTER),
+                max_pt=max_run_pt,
+                style_name=sname,
+            )
+        )
 
-        if not is_centered_or_right and not in_cover_sec and not is_title_style:
+        if is_major_unnumbered:
+            if 0 <= sec_idx < len(section_h1s):
+                section_h1s[sec_idx].append(text)
+            if seen_major_in_section:
+                if preset.section_page_break:
+                    if not pending_page_break and not starts_br:
+                        set_paragraph_page_break_before(p, True)
+                        stats["section_page_breaks"] += 1
+                else:
+                    set_paragraph_page_break_before(p, False)
+            seen_major_in_section = True
+            p.paragraph_format.keep_with_next = True
+            p.paragraph_format.first_line_indent = Cm(0)
+            if not is_centered_or_right:
+                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        elif not is_centered_or_right and not in_cover_sec and not is_title_style:
             p.alignment = (
                 WD_ALIGN_PARAGRAPH.JUSTIFY
                 if preset.body_align == "justify"
@@ -923,6 +1040,7 @@ def reformat_docx(
                 fill_hex=preset.colors.code_bg,
             )
         stats["paragraphs_formatted"] += 1
+        pending_page_break = ends_br
 
     # 4. Chuẩn hóa toàn bộ bảng theo bề rộng section chứa bảng
     for tbl in doc.tables:
@@ -1036,6 +1154,9 @@ def reformat_docx(
             single_section_has_cover=single_section_has_cover,
             sec0_has_title_style=sec0_has_title_style,
             sec0_has_h1=sec0_has_h1,
+            sec0_has_frontmatter=bool(
+                section_has_toc[0] or any(is_frontmatter_heading_text(h) for h in section_h1s[0])
+            ),
             sec0_non_empty_count=sec0_non_empty_count,
             orig_sec_diff_first=orig_sec_diff_first,
             orig_sec_has_pg_borders=orig_sec_has_pg_borders,
@@ -1115,6 +1236,9 @@ try {{
     $doc = $word.Documents.Open('{_ps_escape(abs_docx)}')
     foreach ($toc in $doc.TablesOfContents) {{
         $toc.Update()
+    }}
+    foreach ($tof in $doc.TablesOfFigures) {{
+        $tof.Update()
     }}
     $doc.Fields.Update() | Out-Null
     {save_docx_cmd}
@@ -1216,6 +1340,22 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     h1_bdr_grp = parser.add_mutually_exclusive_group()
     h1_bdr_grp.add_argument("--h1-border", dest="h1_border", action="store_true", default=None, help="Bật đường kẻ dưới Heading 1")
     h1_bdr_grp.add_argument("--no-h1-border", dest="h1_border", action="store_false", help="Tắt đường kẻ dưới Heading 1")
+
+    sec_pb_grp = parser.add_mutually_exclusive_group()
+    sec_pb_grp.add_argument(
+        "--section-page-break",
+        dest="section_page_break",
+        action="store_true",
+        default=None,
+        help="Bắt đầu mỗi mục lớn tiếp theo (Mục lục, Danh mục, Heading 1) ở trang mới (mặc định bật)",
+    )
+    sec_pb_grp.add_argument(
+        "--no-section-page-break",
+        dest="section_page_break",
+        action="store_false",
+        help="Không tự động ngắt trang trước mục lớn tiếp theo",
+    )
+
     parser.add_argument(
         "--monochrome",
         dest="monochrome",
@@ -1244,7 +1384,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--page-number-style",
         choices=list(PAGE_NUMBER_STYLES),
         default=None,
-        help="Mẫu đánh số trang nhanh: vn-footer (mặc định: Footer giữa 10pt nghiêng), nd30 (Header giữa 13pt, ẩn trang 1), thesis (Footer giữa 12pt + La Mã tiền nội dung)",
+        help="Mẫu đánh số trang nhanh: vn-footer (mặc định: Footer giữa 10pt nghiêng + La Mã tiền nội dung), nd30 (Header giữa 13pt, ẩn trang 1), thesis (Footer giữa 12pt + La Mã tiền nội dung)",
     )
     parser.add_argument(
         "--page-number-pos",
@@ -1301,6 +1441,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         indent=args.indent,
         h1_uppercase=args.h1_uppercase,
         h1_border=args.h1_border,
+        section_page_break=args.section_page_break,
         monochrome=args.monochrome,
         page_number_style=args.page_number_style,
         page_number_pos=args.page_number_pos,

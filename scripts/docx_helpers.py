@@ -287,6 +287,9 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     h1_pf.keep_with_next = True
     h1_pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
     h1_pf.first_line_indent = Cm(0)
+    h1_pPr = h1.element.find(qn("w:pPr"))
+    if h1_pPr is not None:
+        remove_xml_child(h1_pPr, "pageBreakBefore")
 
     # Heading 2
     h2 = ensure_paragraph_style(doc, "Heading 2", base_style=normal, outline_level=1)
@@ -324,11 +327,18 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
     h3_pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
     h3_pf.first_line_indent = Cm(0)
 
-    has_toc_field = any(
-        "TOC" in (instr.text or "").upper()
-        for p in doc.paragraphs
-        for instr in p._p.findall(".//" + qn("w:instrText"))
-    )
+    toc_instrs: List[str] = []
+    for p in doc.paragraphs:
+        for instr in p._p.findall(".//" + qn("w:instrText")):
+            if instr.text:
+                toc_instrs.append(instr.text.upper())
+        for fld in p._p.findall(".//" + qn("w:fldSimple")):
+            raw_instr = fld.get(qn("w:instr"))
+            if raw_instr:
+                toc_instrs.append(raw_instr.upper())
+
+    has_toc_field = any("TOC" in ins for ins in toc_instrs)
+    has_tof_field = any("TOC" in ins and "\\C" in ins for ins in toc_instrs)
     if has_toc_field:
         for toc_idx, is_lvl1 in ((1, True), (2, False), (3, False)):
             toc_name = f"toc {toc_idx}"
@@ -345,6 +355,25 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
                 preset.font_body,
                 all_caps=(preset.h1_uppercase if is_lvl1 else None),
             )
+    if has_tof_field:
+        tof_st = ensure_paragraph_style(doc, "table of figures", base_style=normal)
+        tof_st.element.attrib.pop(qn("w:customStyle"), None)
+        name_el = tof_st.element.find(qn("w:name"))
+        if name_el is not None:
+            name_el.set(qn("w:val"), "table of figures")
+        if tof_st.style_id.lower() == "tableoffigures" and tof_st.style_id != "TableofFigures":
+            tof_st.style_id = "TableofFigures"
+        set_style_font(
+            tof_st,
+            preset.font_body,
+            size_pt=preset.body_size_pt,
+            color_hex=preset.colors.text,
+        )
+        tof_pf = tof_st.paragraph_format
+        tof_pf.first_line_indent = Cm(0)
+        tof_pf.space_before = Pt(0)
+        tof_pf.space_after = Pt(preset.space_after_pt)
+        tof_pf.line_spacing = preset.line_spacing
 
     if preset.monochrome:
         for st in doc.styles:
@@ -416,6 +445,17 @@ def remove_paragraph_bottom_border(paragraph) -> None:
     pPr = paragraph._p.pPr
     if pPr is not None:
         remove_xml_child(pPr, "pBdr")
+
+
+def set_paragraph_page_break_before(paragraph, enabled: bool = True) -> None:
+    """Bật hoặc tắt thuộc tính ngắt trang trước đoạn (w:pageBreakBefore) đúng thứ tự OOXML."""
+    if enabled:
+        pPr = paragraph._p.get_or_add_pPr()
+        set_xml_child_ordered(pPr, OxmlElement("w:pageBreakBefore"), "pageBreakBefore", PPR_ORDER)
+    else:
+        pPr = paragraph._p.pPr
+        if pPr is not None:
+            remove_xml_child(pPr, "pageBreakBefore")
 
 
 def extract_pg_border_info(sectPr) -> Tuple[str, Dict[str, Optional[float]]]:

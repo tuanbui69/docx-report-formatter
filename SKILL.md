@@ -3,12 +3,13 @@ name: docx-report-formatter
 description: >-
   Chuẩn hóa và định dạng tài liệu Microsoft Word (.docx) có sẵn theo quy chuẩn Việt Nam (vn-standard):
   chỉ định dạng tuyệt đối không sửa nội dung gốc, khổ A4 & lề chuẩn (bảo toàn trang ngang), đồng bộ
-  font Unicode 4 vùng (Times New Roman), nhận diện/tạo Style Heading 1-3 (<w:caps/>), hỗ trợ chế độ
-  đơn sắc (--monochrome), bảo vệ khung trang bìa & danh sách, căn chỉnh bảng biểu & co giãn ảnh vừa
-  vùng in, tách lỗi giãn chữ (\n trong JUSTIFY), bảo toàn Header/Footer & đánh số trang linh hoạt
-  (vn-footer, Nghị định 30, luận văn La Mã), kèm kiểm tra cấu trúc tự động. Tương thích cả AI Agent
-  cục bộ (Antigravity, Claude Code, Codex, Cursor) lẫn AI bản web (Gemini Web, ChatGPT Web, Claude Web)
-  nhờ động cơ dự phòng Python thuần hỗ trợ đầy đủ XML Header/Footer.
+  font Unicode 4 vùng (Times New Roman), nhận diện/tạo Style Heading 1-3 (<w:caps/>), tự sang trang
+  mục lớn (<w:pageBreakBefore/>), chuẩn hóa Mục lục/Danh mục (TOC/TableofFigures) & chú thích SEQ,
+  hỗ trợ chế độ đơn sắc (--monochrome), bảo vệ khung trang bìa & danh sách, căn chỉnh bảng biểu & co
+  giãn ảnh vừa vùng in, tách lỗi giãn chữ (\n trong JUSTIFY), bảo toàn Header/Footer & đánh số trang
+  linh hoạt (mặc định La Mã tiền nội dung & Ả Rập nội dung chính, Nghị định 30, luận văn), kèm kiểm tra
+  cấu trúc tự động. Tương thích cả AI Agent cục bộ (Antigravity, Claude Code, Codex, Cursor) lẫn AI bản
+  web (Gemini Web, ChatGPT Web, Claude Web) nhờ động cơ dự phòng Python thuần hỗ trợ đầy đủ XML Header/Footer.
 ---
 
 # Định Dạng & Chuẩn Hóa Tài Liệu Word (.docx)
@@ -45,16 +46,16 @@ Skill sử dụng **một preset chuẩn duy nhất** `vn-standard` cho báo cá
 | **Lề trang (T - B - L - R)** | `2.0 - 2.0 - 3.0 - 2.0 cm` (bề rộng vùng in Dọc `16.0 cm`, Ngang `24.7 cm`) |
 | **Phông chữ** | `Times New Roman` (đồng bộ 4 vùng Unicode) · Mã nguồn: `Consolas` |
 | **Văn xuôi** | `13.0 pt`, giãn dòng `1.3`, cách đoạn sau `6.0 pt`, thụt đầu dòng `1.0 cm`, căn đều `JUSTIFY`, màu `#1F1F1F` |
-| **Heading 1 / 2 / 3** | H1 `15 pt` Bold `<w:caps/>` (hiển thị IN HOA, giữ nguyên chữ gốc) `#002060` kẻ dưới · H2 `13.5 pt` Bold `#1F497D` · H3 `13 pt` Bold Italic `#2E5A88` |
+| **Heading 1 / 2 / 3** | H1 `15 pt` Bold `<w:caps/>` (hiển thị IN HOA, giữ nguyên chữ gốc) `#002060` kẻ dưới, mục lớn tiếp theo sang trang mới (`<w:pageBreakBefore/>`) · H2 `13.5 pt` Bold `#1F497D` · H3 `13 pt` Bold Italic `#2E5A88` |
 | **Bảng & Chú thích** | `11.5 pt`, header nền `#E8EEF5` chữ `#002060` Bold, xen kẽ `#F8FAFC` · Caption `11.5 pt` Italic |
-| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, giữ nguyên nội dung Header/Footer có sẵn (không tự chèn tiêu đề chương), chỉ đánh số trang căn giữa ở Footer (`1, 2, 3`) khi Footer trống hoặc chỉ có số trang cũ (trừ `--no-footer`) |
+| **Header / Footer** | `10.0 pt`, chữ xám `#595959`, giữ nguyên nội dung Header/Footer có sẵn (không tự chèn tiêu đề chương); mặc định ẩn trang bìa, đánh số La Mã (`i, ii, iii`) cho tiền nội dung và Ả Rập (`1, 2, 3`) cho nội dung chính căn giữa ở Footer (`10 pt` nghiêng) khi Footer trống hoặc chỉ có số trang cũ (trừ `--no-footer`, `--no-frontmatter-roman`) |
 
 ### Các cờ tùy biến ghi đè (khi người dùng có yêu cầu riêng)
 - **Font & cỡ chữ:** `--font "Arial"`, `--font-body "..."`, `--font-heading "..."`, `--font-mono "..."`, `--size 12`
 - **Lề & giãn cách:** `--margins "2.0"` hoặc `--margins "2.0,2.0,3.0,2.0"` (`Top,Bottom,Left,Right` cm), `--line-spacing 1.5`, `--space-after 6`, `--align justify|left`, `--indent 1.0`
-- **Tiêu đề Heading & Màu sắc:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-detect-headings`, `--monochrome` (đơn sắc đen trắng trang nhã, bỏ tô màu/kẻ sọc)
+- **Tiêu đề Heading & Màu sắc:** `--no-h1-uppercase` / `--h1-uppercase`, `--no-h1-border` / `--h1-border`, `--no-section-page-break` / `--section-page-break` (tắt/bật sang trang mới sau mỗi mục lớn: Mục lục, Danh mục, Heading 1...), `--no-detect-headings`, `--monochrome` (đơn sắc đen trắng trang nhã, bỏ tô màu/kẻ sọc)
 - **Header / Footer:** `--keep-hf` (giữ nguyên nội dung cũ, chỉ đồng bộ font), `--no-header`, `--no-footer`, `--header-mode auto|keep|none`, `--header-left "..."`, `--header-right "..."`, `--footer-left "..."`, `--skip-first-page-hf auto|always|never`
-- **Đánh số trang:** `--page-number-style vn-footer|nd30|thesis` (`vn-footer`: Footer giữa chỉ số `1, 2, 3` `10pt` nghiêng; `nd30`: Header giữa `13pt` đứng theo Nghị định 30, ẩn trang 1; `thesis`: Footer giữa `12pt` đứng, tiền nội dung La Mã `i, ii, iii`, nội dung chính từ `1`), `--page-number-pos footer-right|footer-center|footer-left|header-center|header-right|header-left|none`, `--page-number-format page-of-total|page|number|x-of-y|dash`, `--page-number-label "Trang"`, `--page-number-size 12`, `--page-number-italic` / `--no-page-number-italic`, `--frontmatter-roman` / `--no-frontmatter-roman`, `--page-start-section <idx>` (0-based khớp `--inspect`), `--no-page-numbers`, `--force-page-numbers`
+- **Đánh số trang:** `--page-number-style vn-footer|nd30|thesis` (`vn-footer`: Footer giữa `10pt` nghiêng, tiền nội dung La Mã `i, ii, iii`, nội dung chính từ `1`; `nd30`: Header giữa `13pt` đứng theo Nghị định 30, ẩn trang 1; `thesis`: Footer giữa `12pt` đứng, tiền nội dung La Mã `i, ii, iii`, nội dung chính từ `1`), `--page-number-pos footer-right|footer-center|footer-left|header-center|header-right|header-left|none`, `--page-number-format page-of-total|page|number|x-of-y|dash`, `--page-number-label "Trang"`, `--page-number-size 12`, `--page-number-italic` / `--no-page-number-italic`, `--frontmatter-roman` / `--no-frontmatter-roman` (mặc định bật với `vn-standard`, truyền `--no-frontmatter-roman` để giữ trống tiền nội dung), `--page-start-section <idx>` (0-based khớp `--inspect`), `--no-page-numbers`, `--force-page-numbers`
 - **Luồng xử lý & Xuất bản:** `--in-place` (ghi đè file gốc), `--engine auto|python-docx|stdlib`, `--pdf [duong_dan]` (xuất thêm PDF qua Word COM hoặc LibreOffice), `--no-update-docx`
 
 ---
@@ -87,7 +88,7 @@ Kết quả JSON trả về cho biết: số section & hướng trang (`portrait
 `format_docx.py` **tự động chạy kiểm tra cấu trúc (audit)** ngay sau khi lưu file và in ra:
 - Thống kê section, Heading 1–3, bảng dữ liệu chuẩn hóa, bảng dàn trang được bảo toàn, ảnh đã co giãn, đoạn `JUSTIFY` đã tách ngắt dòng.
 - Trạng thái kiểm tra lỗi (`ĐẠT` hoặc danh sách lỗi còn sót nếu có) và các cảnh báo (`warnings`, VD bỏ qua vùng Header/Footer có chữ tùy chỉnh nếu chưa bật `--force-page-numbers`).
-- Cuối cùng, **trả/chỉ rõ đường dẫn file `<ten>_formatted.docx`** (trên AI Web hãy trả liên kết tải về từ thư mục đầu ra), tóm tắt ngắn gọn các thay đổi đã áp dụng theo chuẩn `vn-standard` và gợi ý vài chỉnh sửa nhanh (giữ header cũ `--keep-hf`, đổi style đánh số trang `--page-number-style nd30|thesis`, đổi cỡ chữ/giãn dòng, bỏ kẻ dưới H1...) nếu người dùng muốn tinh chỉnh thêm.
+- Cuối cùng, **trả/chỉ rõ đường dẫn file `<ten>_formatted.docx`** (trên AI Web hãy trả liên kết tải về từ thư mục đầu ra), tóm tắt ngắn gọn các thay đổi đã áp dụng theo chuẩn `vn-standard` và gợi ý vài chỉnh sửa nhanh (giữ header cũ `--keep-hf`, đổi style đánh số trang `--page-number-style nd30|thesis`, tắt ngắt trang mục lớn `--no-section-page-break`, tắt số La Mã tiền nội dung `--no-frontmatter-roman`, đổi cỡ chữ/giãn dòng, bỏ kẻ dưới H1...) nếu người dùng muốn tinh chỉnh thêm.
 
 ---
 
@@ -101,5 +102,5 @@ Kết quả JSON trả về cho biết: số section & hướng trang (`portrait
 1. **Justification Invariant:** Tự động tách `\n` và `<w:br/>` mềm thành các đoạn riêng trong đoạn văn `JUSTIFY` (bỏ qua đoạn có ảnh, field, hyperlink hoặc `w:framePr`) để Word không kéo dãn dòng bất thường.
 2. **Unicode 4 vùng + xóa Theme Font:** Gán đủ `w:ascii`, `w:hAnsi`, `w:cs`, `w:eastAsia` và xóa các thuộc tính `w:*Theme` ẩn để tiếng Việt có dấu hiển thị đồng nhất trên mọi máy.
 3. **Bảo vệ trang bìa & `Title`/`Subtitle`:** Không nâng cấp style `Title`/`Subtitle` hoặc nội dung trang bìa section đầu thành `Heading 1/2`; giữ nguyên cỡ chữ lớn căn giữa (`>= 14 pt`); tự cân đối lề trái/phải trang bìa có khung viền `offsetFrom="page"` và neo phần địa điểm & thời gian (VD `"Hà Nội, tháng 12 năm 2026"`) vào chính giữa, sát cạnh dưới trang bìa.
-4. **Bảo toàn hướng Ngang, Danh sách & Đánh số trang:** Section đang ở khổ Ngang (`landscape`) được giữ nguyên hướng Ngang và tính riêng bề rộng in cho bảng/ảnh bên trong section đó; đoạn danh sách (`w:numPr`), style list và mục gõ tay (`[1] ...`, `•`, `-`) được giữ nguyên thụt lề phù hợp; tự ẩn số trang ở trang 1 với `nd30` hoặc file 1 section có trang bìa + ngắt trang, hỗ trợ La Mã (`i, ii, iii`) cho tiền nội dung và `start="1"` ở section nội dung chính.
+4. **Bảo toàn hướng Ngang, Danh sách, Ngắt trang mục lớn & Đánh số trang:** Section đang ở khổ Ngang (`landscape`) được giữ nguyên hướng Ngang và tính riêng bề rộng in cho bảng/ảnh bên trong section đó; đoạn danh sách (`w:numPr`), style list và mục gõ tay (`[1] ...`, `•`, `-`) được giữ nguyên thụt lề phù hợp; mục lớn tiếp theo trong cùng section (`MỤC LỤC`, `DANH MỤC BẢNG BIỂU`, `DANH MỤC HÌNH ẢNH`, `Heading 1`, `TÀI LIỆU THAM KHẢO`...) tự động bắt đầu ở trang mới bằng `<w:pageBreakBefore/>` (trừ khi đã có ngắt trang/ngắt section ngay trước đó hoặc tắt bằng `--no-section-page-break`); tự ẩn số trang ở trang 1 với `nd30` hoặc file 1 section có trang bìa + ngắt trang, hỗ trợ La Mã (`i, ii, iii`) cho tiền nội dung và `start="1"` ở section nội dung chính.
 5. **Bảng cố định & chống vỡ trang:** Bảng dữ liệu bật `tblLayout="fixed"`, `tblGrid` và `tcW` (theo dxa, xử lý cả `gridSpan`), lặp tiêu đề `w:tblHeader`, chống ngắt hàng `w:cantSplit`; bảng dàn trang không viền và hộp 1x1 được giữ nguyên.

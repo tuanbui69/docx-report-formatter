@@ -2,8 +2,9 @@
 test_formatter.py
 =================
 Kiểm thử toàn diện bộ định dạng tài liệu .docx (format_docx.py),
-động cơ dự phòng thuần Python (stdlib_fallback.py), đánh số trang & Header/Footer
-đa section (vn-footer, nd30, thesis), bộ tạo file mẫu (examples/create_sample_report.py),
+động cơ dự phòng thuần Python (stdlib_fallback.py), ngắt trang mục lớn (<w:pageBreakBefore/>),
+chú thích SEQ & TableofFigures, đánh số trang & Header/Footer đa section (vn-footer, nd30, thesis,
+La Mã tiền nội dung cả khi không có trang bìa), bộ tạo file mẫu (examples/create_sample_report.py),
 cơ chế đóng gói & cài đặt đa nền tảng (package_skill.py, install_skill.py, package_gemini_web.py).
 """
 
@@ -734,14 +735,20 @@ class DocxFormatterTests(unittest.TestCase):
 
         out_doc = docx.Document(str(out_path))
         self.assertEqual(len(out_doc.sections), 4)
-        # Cover (sec0) và Mục lục (sec1) không có header hay footer
-        for idx in (0, 1):
-            self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].header.paragraphs), "")
-            self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
-            self.assertFalse(out_doc.sections[idx].footer.is_linked_to_previous)
+        # Cover (sec0) không có header hay footer
+        self.assertEqual("".join(p.text.strip() for p in out_doc.sections[0].header.paragraphs), "")
+        self.assertEqual("".join(p.text.strip() for p in out_doc.sections[0].footer.paragraphs), "")
+        self.assertFalse(out_doc.sections[0].footer.is_linked_to_previous)
 
-        # Nội dung (sec2) và Phụ lục (sec3): không header, chân trang chỉ có "<PAGE>" căn giữa
-        for idx in (2, 3):
+        # Tiền nội dung (sec1 - Mục lục): không header, footer đánh số La Mã thường (i, ii, iii) căn giữa
+        self.assertEqual("".join(p.text.strip() for p in out_doc.sections[1].header.paragraphs), "")
+        pg_nt1 = out_doc.sections[1]._sectPr.find(qn("w:pgNumType"))
+        self.assertIsNotNone(pg_nt1)
+        self.assertEqual(pg_nt1.get(qn("w:fmt")), "lowerRoman")
+        self.assertEqual(pg_nt1.get(qn("w:start")), "1")
+
+        # Tiền nội dung (sec1), Nội dung (sec2) và Phụ lục (sec3): không header, chân trang chỉ có "<PAGE>" căn giữa
+        for idx in (1, 2, 3):
             sec = out_doc.sections[idx]
             self.assertEqual("".join(p.text.strip() for p in sec.header.paragraphs), "")
             fp = sec.footer.paragraphs[0]
@@ -751,6 +758,21 @@ class DocxFormatterTests(unittest.TestCase):
             instrs = [el.text or "" for el in fp._p.findall(".//" + qn("w:instrText"))]
             self.assertTrue(any("PAGE" in t for t in instrs))
             self.assertFalse(any("NUMPAGES" in t or "SECTIONPAGES" in t for t in instrs))
+
+        # Khi truyền --no-frontmatter-roman (kể cả định dạng lại file đã có La Mã), tiền nội dung (sec1) phải trống
+        out_no_fm = self.tmp_dir / "frontmatter_content_noroman.docx"
+        reformat_docx(
+            str(out_path),
+            str(out_no_fm),
+            preset_obj=apply_preset_overrides(get_preset("vn-standard"), frontmatter_roman=False, monochrome=True),
+            no_header=True,
+            footer_left="",
+        )
+        doc_no_fm = docx.Document(str(out_no_fm))
+        self.assertEqual("".join(p.text.strip() for p in doc_no_fm.sections[1].footer.paragraphs), "")
+        self.assertTrue(
+            any("PAGE" in (el.text or "") for el in doc_no_fm.sections[2].footer.paragraphs[0]._p.findall(".//" + qn("w:instrText")))
+        )
 
     def test_first_line_indent_for_new_prose_paragraphs_both_engines(self) -> None:
         raw_path = self.tmp_dir / "prose_indent_raw.docx"
@@ -947,9 +969,12 @@ class DocxFormatterTests(unittest.TestCase):
         stats = reformat_docx(str(raw_no_hf), str(out_no_hf), preset_name="vn-standard")
         self.assertTrue(stats["audit"]["passed"])
         out_doc = docx.Document(str(out_no_hf))
-        for idx in (0, 1):
-            self.assertEqual("".join(p.text.strip() for p in out_doc.sections[idx].footer.paragraphs), "")
-        for idx in (2, 3):
+        self.assertEqual("".join(p.text.strip() for p in out_doc.sections[0].footer.paragraphs), "")
+        pg_nt1 = out_doc.sections[1]._sectPr.find(qn("w:pgNumType"))
+        self.assertIsNotNone(pg_nt1)
+        self.assertEqual(pg_nt1.get(qn("w:fmt")), "lowerRoman")
+        self.assertEqual(pg_nt1.get(qn("w:start")), "1")
+        for idx in (1, 2, 3):
             fp = out_doc.sections[idx].footer.paragraphs[0]
             self.assertEqual(fp.alignment, WD_ALIGN_PARAGRAPH.CENTER, f"section {idx} should center page number")
             self.assertNotIn("Trang", fp.text, f"section {idx} should not include 'Trang'")
@@ -997,6 +1022,7 @@ class DocxFormatterTests(unittest.TestCase):
         fmt_docx = gen["fmt_docx"]
         self.assertTrue(raw_docx.exists())
         self.assertTrue(fmt_docx.exists())
+        self.assertEqual(gen["stats"]["captions_formatted"], 4)
 
         # File mẫu thô phải phản ánh đúng các lỗi cố ý để test --inspect
         raw_audit = audit_docx(str(raw_docx))
@@ -1035,14 +1061,51 @@ class DocxFormatterTests(unittest.TestCase):
             sig_tbl = d_vn.tables[-1]
             self.assertEqual(sig_tbl._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:top")).get(qn("w:val")), "none")
 
-            # Cả Section nội dung (2) lẫn Phụ lục khổ ngang (3) đều có số trang căn giữa ở Footer (chỉ hiện số)
-            for idx in (2, 3):
+            # Cover (sec0) giữ trống; tiền nội dung (sec1) dùng La Mã thường i, ii, iii; nội dung (2, 3) dùng số Ả Rập
+            self.assertEqual("".join(p.text.strip() for p in d_vn.sections[0].footer.paragraphs), "")
+            pg_nt_fm = d_vn.sections[1]._sectPr.find(qn("w:pgNumType"))
+            self.assertIsNotNone(pg_nt_fm)
+            self.assertEqual(pg_nt_fm.get(qn("w:fmt")), "lowerRoman")
+            self.assertEqual(pg_nt_fm.get(qn("w:start")), "1")
+            for idx in (1, 2, 3):
                 fp_vn = d_vn.sections[idx].footer.paragraphs[0]
                 self.assertEqual(fp_vn.alignment, WD_ALIGN_PARAGRAPH.CENTER)
                 self.assertNotIn("Trang", fp_vn.text)
                 self.assertTrue(
                     any("PAGE" in (el.text or "") for el in fp_vn._p.findall(".//" + qn("w:instrText")))
                 )
+
+            # Danh mục bảng biểu và hình ảnh tự động tồn tại cùng trường SEQ và style table of figures chuẩn
+            body_texts = [p.text for p in d_vn.paragraphs]
+            self.assertIn("DANH MỤC BẢNG BIỂU", body_texts)
+            self.assertIn("DANH MỤC HÌNH ẢNH", body_texts)
+            p_map = {p.text: p for p in d_vn.paragraphs if p.text.strip()}
+            self.assertIsNone(p_map["MỤC LỤC"]._p.pPr.find(qn("w:pageBreakBefore")))
+            self.assertIsNotNone(p_map["DANH MỤC BẢNG BIỂU"]._p.pPr.find(qn("w:pageBreakBefore")))
+            self.assertIsNotNone(p_map["DANH MỤC HÌNH ẢNH"]._p.pPr.find(qn("w:pageBreakBefore")))
+            self.assertIsNone(p_map["1. Tổng quan về chuẩn định dạng báo cáo"]._p.pPr.find(qn("w:pageBreakBefore")))
+            self.assertIsNotNone(p_map["2. Quy trình xử lý và thông số kỹ thuật"]._p.pPr.find(qn("w:pageBreakBefore")))
+            self.assertIsNotNone(p_map["3. Kết quả kiểm định và tài liệu trích dẫn"]._p.pPr.find(qn("w:pageBreakBefore")))
+            self.assertIsNone(p_map["4. Phụ lục: Ma trận đối chiếu tiêu chuẩn mở rộng"]._p.pPr.find(qn("w:pageBreakBefore")))
+            all_instrs = [el.text or "" for p in d_vn.paragraphs for el in p._p.findall(".//" + qn("w:instrText"))]
+            self.assertTrue(any('TOC \\h \\z \\c "Bảng"' in ins for ins in all_instrs))
+            self.assertTrue(any('TOC \\h \\z \\c "Hình"' in ins for ins in all_instrs))
+            self.assertTrue(any("SEQ Bảng" in ins for ins in all_instrs))
+            self.assertTrue(any("SEQ Hình" in ins for ins in all_instrs))
+
+            tof_style = next((s for s in d_vn.styles if (s.name or "").lower() == "table of figures"), None)
+            self.assertIsNotNone(tof_style)
+            eff_tof_ascii = None
+            cur_st = tof_style
+            while cur_st is not None:
+                st_rpr = cur_st.element.rPr
+                if st_rpr is not None:
+                    rf = st_rpr.find(qn("w:rFonts"))
+                    if rf is not None and rf.get(qn("w:ascii")):
+                        eff_tof_ascii = rf.get(qn("w:ascii"))
+                        break
+                cur_st = cur_st.base_style
+            self.assertEqual(eff_tof_ascii, "Times New Roman")
 
             # Toàn bộ màu sắc trong bản chuẩn đơn sắc đều thuộc thang xám
             for c_el in d_vn.element.body.findall(".//" + qn("w:color")):
@@ -1069,13 +1132,29 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertTrue((cli_dir / "bao_cao_mau_chuan.docx").exists())
         self.assertTrue(audit_docx(str(cli_dir / "bao_cao_mau_chuan.docx"))["passed"])
         d_cli_stdlib = docx.Document(str(cli_dir / "bao_cao_mau_chuan.docx"))
-        for idx in (2, 3):
+        self.assertIn("DANH MỤC BẢNG BIỂU", [p.text for p in d_cli_stdlib.paragraphs])
+        self.assertIn("DANH MỤC HÌNH ẢNH", [p.text for p in d_cli_stdlib.paragraphs])
+        self.assertEqual("".join(p.text.strip() for p in d_cli_stdlib.sections[0].footer.paragraphs), "")
+        self.assertEqual(d_cli_stdlib.sections[1]._sectPr.find(qn("w:pgNumType")).get(qn("w:fmt")), "lowerRoman")
+        for idx in (1, 2, 3):
             fp_cli_std = d_cli_stdlib.sections[idx].footer.paragraphs[0]
             self.assertEqual(fp_cli_std.alignment, WD_ALIGN_PARAGRAPH.CENTER)
             self.assertNotIn("Trang", fp_cli_std.text)
             self.assertTrue(
                 any("PAGE" in (el.text or "") for el in fp_cli_std._p.findall(".//" + qn("w:instrText")))
             )
+
+        if committed_vn.exists():
+            d_committed = docx.Document(str(committed_vn))
+            tof_entries = [
+                p.text
+                for p in d_committed.paragraphs
+                if p.style and (p.style.name or "").lower() == "table of figures"
+            ]
+            self.assertTrue(any(t.startswith("Bảng 1.") for t in tof_entries))
+            self.assertTrue(any(t.startswith("Bảng 2.") for t in tof_entries))
+            self.assertTrue(any(t.startswith("Bảng 3.") for t in tof_entries))
+            self.assertTrue(any(t.startswith("Hình 1.") for t in tof_entries))
 
     def test_page_number_style_nd30_both_engines(self) -> None:
         # 1. Tài liệu 1 section không có Header/Footer XML gốc: nd30 tự ẩn trang 1, đánh số 13pt đứng ở Header giữa
@@ -1373,6 +1452,236 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertEqual(fp_pot.alignment, WD_ALIGN_PARAGRAPH.RIGHT)
         self.assertIn("Trang", fp_pot.text)
         self.assertIn("/", fp_pot.text)
+
+    def test_seq_captions_and_table_of_figures_both_engines(self) -> None:
+        raw_path = self.tmp_dir / "seq_tof_raw.docx"
+        doc = docx.Document()
+        doc.add_paragraph("DANH MỤC BẢNG BIỂU").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_tof = doc.add_paragraph()
+        for ftype, instr in (("begin", None), (None, ' TOC \\h \\z \\c "Bảng" '), ("separate", None)):
+            r = p_tof.add_run()
+            if ftype:
+                r._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="{ftype}"/>'))
+            else:
+                r._r.append(parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve">{instr}</w:instrText>'))
+        p_tof.add_run("(Danh mục bảng)")
+        p_tof.add_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+
+        p_cap = doc.add_paragraph()
+        r0 = p_cap.add_run("Bảng ")
+        r0.font.name = "Arial"
+        p_cap.add_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
+        p_cap.add_run()._r.append(
+            parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve"> SEQ Bảng \\* ARABIC </w:instrText>')
+        )
+        p_cap.add_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
+        p_cap.add_run("1")
+        p_cap.add_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+        r_tail = p_cap.add_run(". Kết quả đo lường hệ thống.")
+        r_tail.font.name = "Arial"
+
+        tbl = doc.add_table(rows=2, cols=2, style="Table Grid")
+        tbl.cell(0, 0).text = "STT"
+        tbl.cell(0, 1).text = "Giá trị"
+        tbl.cell(1, 0).text = "1"
+        tbl.cell(1, 1).text = "100"
+        doc.save(str(raw_path))
+
+        for eng in ("python-docx", "stdlib"):
+            out_path = self.tmp_dir / f"seq_tof_{eng}.docx"
+            stats = reformat_docx(str(raw_path), str(out_path), preset_name="vn-standard", engine=eng)
+            self.assertTrue(stats["audit"]["passed"])
+            self.assertEqual(stats["captions_formatted"], 1, f"{eng}: SEQ caption not formatted")
+
+            d_out = docx.Document(str(out_path))
+            cap_p = next(p for p in d_out.paragraphs if "Kết quả đo lường hệ thống" in p.text)
+            self.assertEqual(cap_p.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertTrue(cap_p.paragraph_format.keep_with_next)
+            for r in cap_p.runs:
+                self.assertEqual(r.font.name, "Times New Roman")
+                self.assertEqual(r.font.size, Pt(11.5))
+                self.assertTrue(r.font.italic)
+
+            tof_style = next(s for s in d_out.styles if (s.name or "").lower() == "table of figures")
+            rf = tof_style.element.rPr.find(qn("w:rFonts"))
+            self.assertIsNotNone(rf)
+            self.assertEqual(rf.get(qn("w:ascii")), "Times New Roman")
+            self.assertEqual(rf.get(qn("w:eastAsia")), "Times New Roman")
+
+    def test_major_section_page_break_before_and_override_both_engines(self) -> None:
+        raw_path = self.tmp_dir / "major_sections_raw.docx"
+        doc = docx.Document()
+
+        # Section 0: Bìa
+        doc.sections[0]._sectPr.append(
+            parse_xml(f'<w:pgBorders {nsdecls("w")} w:offsetFrom="page"><w:top w:val="single" w:sz="8" w:space="24" w:color="1F1F1F"/></w:pgBorders>')
+        )
+        doc.add_paragraph("BÁO CÁO NGHIÊN CỨU", style="Title").alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        # Section 1: Tiền nội dung (MỤC LỤC + DANH MỤC BẢNG BIỂU + DANH MỤC HÌNH ẢNH)
+        sec1 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec1._sectPr, "pgBorders")
+        doc.add_paragraph("MỤC LỤC").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph("(Nội dung mục lục)")
+        doc.add_paragraph("DANH MỤC BẢNG BIỂU").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph("(Danh mục bảng)")
+        doc.add_paragraph("DANH MỤC HÌNH ẢNH").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph("(Danh mục hình)")
+
+        # Section 2: Nội dung chính (1., 2., 3. sau page break thủ công, bảng rồi 4., và TÀI LIỆU THAM KHẢO)
+        sec2 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec2._sectPr, "pgBorders")
+        doc.add_paragraph("1. Giới thiệu chung").runs[0].bold = True
+        doc.add_paragraph("1.1. Phạm vi nghiên cứu").runs[0].bold = True
+        doc.add_paragraph("Phụ lục này trình bày chi tiết cấu trúc mẫu.")
+        doc.add_paragraph("Kết luận cho thấy tốc độ xử lý ổn định.")
+
+        doc.add_paragraph("2. Phương pháp thực hiện").runs[0].bold = True
+        p_manual_br = doc.add_paragraph("Đoạn kết thúc mục 2 kèm ngắt trang thủ công.")
+        p_manual_br.add_run().add_break(docx.enum.text.WD_BREAK.PAGE)
+
+        # Mục 3 ngay sau ngắt trang thủ công: không được gán thêm pageBreakBefore để tránh trang trắng
+        doc.add_paragraph("3. Kết quả thực nghiệm").runs[0].bold = True
+        p_br_before_tbl = doc.add_paragraph()
+        p_br_before_tbl.add_run().add_break(docx.enum.text.WD_BREAK.PAGE)
+        tbl = doc.add_table(rows=2, cols=2, style="Table Grid")
+        tbl.cell(0, 0).text = "STT"
+        tbl.cell(0, 1).text = "Chỉ số"
+        tbl.cell(1, 0).text = "1"
+        tbl.cell(1, 1).text = "99"
+
+        # Mục 4 sau bảng: bảng đã tiêu thụ ngắt trang trước đó nên Mục 4 phải sang trang mới
+        doc.add_paragraph("4. Thảo luận mở rộng").runs[0].bold = True
+        doc.add_paragraph("Nội dung thảo luận.")
+        p_refs = doc.add_paragraph("TÀI LIỆU THAM KHẢO")
+        p_refs.runs[0].bold = True
+        doc.add_paragraph("[1] Nghị định số 30/2020/NĐ-CP.")
+
+        # Section 3: Phụ lục riêng section (mục đầu tiên trong section mới không cần pageBreakBefore)
+        sec3 = doc.add_section(WD_SECTION.NEW_PAGE)
+        remove_xml_child(sec3._sectPr, "pgBorders")
+        doc.add_paragraph("PHỤ LỤC A: BẢNG SỐ LIỆU").runs[0].bold = True
+        doc.save(str(raw_path))
+
+        def _has_pbb(p) -> bool:
+            pPr = p._p.pPr
+            if pPr is None:
+                return False
+            el = pPr.find(qn("w:pageBreakBefore"))
+            if el is None:
+                return False
+            return (el.get(qn("w:val")) or "1").lower() not in ("0", "false", "off")
+
+        for eng in ("python-docx", "stdlib"):
+            out_path = self.tmp_dir / f"major_pb_{eng}.docx"
+            stats = reformat_docx(str(raw_path), str(out_path), preset_name="vn-standard", engine=eng)
+            self.assertTrue(stats["audit"]["passed"], f"{eng}: {stats['audit']['issues']}")
+            self.assertEqual(stats["section_page_breaks"], 5, f"{eng}: unexpected break count")
+
+            d_out = docx.Document(str(out_path))
+            by_txt = {p.text: p for p in d_out.paragraphs if p.text.strip()}
+
+            # Mục đầu tiên mỗi section không gán pageBreakBefore
+            self.assertFalse(_has_pbb(by_txt["MỤC LỤC"]), eng)
+            self.assertFalse(_has_pbb(by_txt["1. Giới thiệu chung"]), eng)
+            self.assertFalse(_has_pbb(by_txt["PHỤ LỤC A: BẢNG SỐ LIỆU"]), eng)
+
+            # Các mục lớn kế tiếp trong cùng section phải sang trang mới
+            for title_txt in (
+                "DANH MỤC BẢNG BIỂU",
+                "DANH MỤC HÌNH ẢNH",
+                "2. Phương pháp thực hiện",
+                "4. Thảo luận mở rộng",
+                "TÀI LIỆU THAM KHẢO",
+            ):
+                self.assertTrue(_has_pbb(by_txt[title_txt]), f"{eng}: missing pageBreakBefore on {title_txt}")
+                self.assertTrue(by_txt[title_txt].paragraph_format.keep_with_next, eng)
+
+            # Mục 3 ngay sau <w:br w:type="page"/> không bị chèn trùng pageBreakBefore
+            self.assertFalse(_has_pbb(by_txt["3. Kết quả thực nghiệm"]), f"{eng}: duplicate break before 3.")
+
+            # Heading 2 và câu văn xuôi không bị ngắt trang
+            self.assertFalse(_has_pbb(by_txt["1.1. Phạm vi nghiên cứu"]), eng)
+            self.assertFalse(_has_pbb(by_txt["Phụ lục này trình bày chi tiết cấu trúc mẫu."]), eng)
+            self.assertFalse(_has_pbb(by_txt["Kết luận cho thấy tốc độ xử lý ổn định."]), eng)
+
+            # Tắt với --no-section-page-break / section_page_break=False (kể cả khi format lại file đã có pageBreakBefore)
+            no_pb_preset = apply_preset_overrides(get_preset("vn-standard"), section_page_break=False)
+            out_nopb = self.tmp_dir / f"major_nopb_{eng}.docx"
+            stats_nopb = reformat_docx(str(out_path), str(out_nopb), preset_obj=no_pb_preset, engine=eng)
+            self.assertEqual(stats_nopb["section_page_breaks"], 0)
+            d_nopb = docx.Document(str(out_nopb))
+            for p in d_nopb.paragraphs:
+                self.assertFalse(_has_pbb(p), f"{eng}: lingering pageBreakBefore on {p.text!r}")
+
+        # Kiểm chứng CLI --no-section-page-break
+        cli_nopb = self.tmp_dir / "cli_major_nopb.docx"
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "format_docx.py"),
+                str(raw_path),
+                "-o",
+                str(cli_nopb),
+                "--no-section-page-break",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        for p in docx.Document(str(cli_nopb)).paragraphs:
+            self.assertFalse(_has_pbb(p))
+
+    def test_coverless_frontmatter_roman_and_no_frontmatter_cli_both_engines(self) -> None:
+        raw_coverless = self.tmp_dir / "coverless_frontmatter.docx"
+        doc = docx.Document()
+        doc.add_paragraph("MỤC LỤC").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph("(Danh mục nội dung)")
+        doc.add_paragraph("DANH MỤC BẢNG BIỂU").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph("(Danh mục bảng)")
+        doc.add_section(WD_SECTION.NEW_PAGE)
+        doc.add_paragraph("1. MỞ ĐẦU").runs[0].bold = True
+        doc.add_paragraph("Nội dung chính của báo cáo không trang bìa.")
+        doc.save(str(raw_coverless))
+
+        for eng in ("python-docx", "stdlib"):
+            out_path = self.tmp_dir / f"coverless_fm_{eng}.docx"
+            stats = reformat_docx(str(raw_coverless), str(out_path), preset_name="vn-standard", engine=eng)
+            self.assertTrue(stats["audit"]["passed"])
+            d_out = docx.Document(str(out_path))
+            pg0 = d_out.sections[0]._sectPr.find(qn("w:pgNumType"))
+            pg1 = d_out.sections[1]._sectPr.find(qn("w:pgNumType"))
+            self.assertIsNotNone(pg0, f"{eng}: sec0 frontmatter should get pgNumType")
+            self.assertEqual(pg0.get(qn("w:fmt")), "lowerRoman")
+            self.assertEqual(pg0.get(qn("w:start")), "1")
+            self.assertIsNotNone(pg1, f"{eng}: sec1 content should restart at 1")
+            self.assertEqual(pg1.get(qn("w:fmt")), "decimal")
+            self.assertEqual(pg1.get(qn("w:start")), "1")
+            for idx in (0, 1):
+                fp = d_out.sections[idx].footer.paragraphs[0]
+                self.assertEqual(fp.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+                self.assertTrue(any("PAGE" in (el.text or "") for el in fp._p.findall(".//" + qn("w:instrText"))))
+
+        # Kiểm chứng CLI --no-frontmatter-roman tắt số La Mã ở sec0
+        cli_nofm = self.tmp_dir / "cli_coverless_nofm.docx"
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "format_docx.py"),
+                str(raw_coverless),
+                "-o",
+                str(cli_nofm),
+                "--no-frontmatter-roman",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        d_cli = docx.Document(str(cli_nofm))
+        self.assertEqual("".join(p.text.strip() for p in d_cli.sections[0].footer.paragraphs), "")
+        self.assertTrue(
+            any("PAGE" in (el.text or "") for el in d_cli.sections[1].footer.paragraphs[0]._p.findall(".//" + qn("w:instrText")))
+        )
 
 
 

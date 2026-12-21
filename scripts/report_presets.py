@@ -3,8 +3,8 @@ report_presets.py
 =================
 Định nghĩa bộ quy chuẩn duy nhất (vn-standard) định dạng báo cáo Microsoft Word (.docx),
 bảng màu Navy / đơn sắc (--monochrome), mẫu đánh số trang (vn-footer, nd30, thesis),
-bộ hàm áp dụng tùy biến linh hoạt, nhận diện trang bìa/tiền nội dung và lập kế hoạch
-Header/Footer đa section (compute_section_page_plans).
+nhận diện trang bìa/mục lớn/ngắt trang (<w:pageBreakBefore/>) và lập kế hoạch Header/Footer
+đa section (compute_section_page_plans).
 
 Quy chuẩn mặc định:
 - vn-standard : Chuẩn báo cáo kỹ thuật / đồ án / chuyên đề tại Việt Nam
@@ -36,7 +36,7 @@ PAGE_NUMBER_FORMATS: Tuple[str, ...] = (
 
 # (pos, format, size_pt, italic, use_muted, frontmatter_roman)
 PAGE_NUMBER_STYLE_DEFAULTS: Dict[str, Tuple[str, str, float, bool, bool, bool]] = {
-    "vn-footer": ("footer-center", "number", 10.0, True, True, False),
+    "vn-footer": ("footer-center", "number", 10.0, True, True, True),
     "nd30": ("header-center", "number", 13.0, False, False, False),
     "thesis": ("footer-center", "number", 12.0, False, False, True),
 }
@@ -101,6 +101,7 @@ class ReportPreset:
     h1_bottom_border: bool = True
     h1_space_before_pt: float = 14.0
     h1_space_after_pt: float = 6.0
+    section_page_break: bool = True
 
     h2_size_pt: float = 13.5
     h2_bold: bool = True
@@ -130,7 +131,7 @@ class ReportPreset:
     page_number_size_pt: float = 10.0
     page_number_italic: bool = True
     page_number_use_muted: bool = True
-    frontmatter_roman: bool = False
+    frontmatter_roman: bool = True
     page_start_section: Optional[int] = None
     page_number_explicit: bool = False
     monochrome: bool = False
@@ -279,6 +280,7 @@ def apply_preset_overrides(
     indent: Optional[float] = None,
     h1_uppercase: Optional[bool] = None,
     h1_border: Optional[bool] = None,
+    section_page_break: Optional[bool] = None,
     monochrome: Optional[bool] = None,
     page_number_style: Optional[str] = None,
     page_number_pos: Optional[str] = None,
@@ -358,6 +360,9 @@ def apply_preset_overrides(
 
     if h1_border is not None:
         updates["h1_bottom_border"] = h1_border
+
+    if section_page_break is not None:
+        updates["section_page_break"] = section_page_break
 
     pn_explicit = False
     if page_number_style is not None:
@@ -517,12 +522,32 @@ _NUMBERED_CONTENT_H1_RE = re.compile(
 _FRONTMATTER_H1_RE = re.compile(
     r"^\s*(?:"
     r"mục\s+lục|table\s+of\s+contents|contents|"
-    r"danh\s+mục\s+(?:hình|ảnh|bảng|sơ\s+đồ|biểu\s+đồ|từ\s+viết\s+tắt|chữ\s+viết\s+tắt|ký\s+hiệu|thuật\s+ngữ)|"
-    r"list\s+of\s+(?:figures|tables|abbreviations|symbols)|"
+    r"danh\s+mục\s+(?:các\s+)?(?:"
+    r"bảng(?:\s+(?:biểu|số\s+liệu))?(?:\s*(?:,|và|&)\s*hình(?:\s+(?:ảnh|vẽ|minh\s+họa))?)?|"
+    r"hình(?:\s+(?:ảnh|vẽ|minh\s+họa))?(?:\s*(?:,|và|&)\s*bảng(?:\s+biểu)?)?|"
+    r"ảnh|sơ\s+đồ|biểu\s+đồ|đồ\s+thị|"
+    r"(?:từ\s+viết\s+tắt|chữ\s+viết\s+tắt|ký\s+hiệu|thuật\s+ngữ)"
+    r"(?:\s*(?:,|và|&)\s*(?:từ\s+viết\s+tắt|chữ\s+viết\s+tắt|ký\s+hiệu|thuật\s+ngữ))*"
+    r")|"
+    r"list\s+of\s+(?:figures|tables|illustrations|charts|abbreviations|acronyms|symbols)|"
     r"lời\s+(?:cảm\s+ơn|nói\s+đầu|mở\s+đầu|giới\s+thiệu|cam\s+đoan)|"
-    r"cảm\s+ơn|nhận\s+xét(?:\s+của\s+.*)?|phiếu\s+nhận\s+xét|"
-    r"tóm\s+tắt|abstract|acknowledg(?:e)?ments?|preface|foreword|executive\s+summary"
+    r"cảm\s+ơn|cam\s+đoan|nhận\s+xét(?:\s+của\s+.*)?|phiếu\s+nhận\s+xét|"
+    r"tóm\s+tắt(?:\s+(?:báo\s+cáo|luận\s+văn|đồ\s+án|khóa\s+luận|nội\s+dung))?|"
+    r"abstract|acknowledg(?:e)?ments?|preface|foreword|executive\s+summary|declaration"
     r")\s*[:.]?\s*$",
+    re.IGNORECASE,
+)
+
+_MAJOR_STANDALONE_H1_RE = re.compile(
+    r"^\s*(?:"
+    r"mở\s+đầu|đặt\s+vấn\s+đề|introduction|"
+    r"(?:danh\s+mục\s+|nguồn\s+)?tài\s+liệu\s+(?:tham\s+khảo|trích\s+dẫn)|"
+    r"references|bibliography|works\s+cited|"
+    r"kết\s+luận(?:\s+(?:và|&)\s+(?:kiến\s+nghị|đề\s+xuất|hướng\s+phát\s+triển))?|"
+    r"conclusions?(?:\s+and\s+(?:recommendations|future\s+work))?|"
+    r"phụ\s+lục(?:\s*[:.\-–]\s*\S.*|\s+(?:[A-Z0-9IVXLCDM]+|\d+)(?:\s*[:.\-–]\s*\S.*)?)?|"
+    r"appendix(?:\s*[:.\-–]\s*\S.*|\s+(?:[A-Z0-9IVXLCDM]+|\d+)(?:\s*[:.\-–]\s*\S.*)?)?"
+    r")\s*\.?\s*$",
     re.IGNORECASE,
 )
 
@@ -664,6 +689,95 @@ def is_frontmatter_heading_text(text: str) -> bool:
     return bool(_FRONTMATTER_H1_RE.match(clean))
 
 
+def is_major_unnumbered_heading(
+    text: str,
+    *,
+    is_all_bold: bool = False,
+    is_centered: bool = False,
+    max_pt: Optional[float] = None,
+    style_name: str = "",
+) -> bool:
+    """
+    Nhận diện tiêu đề mục lớn không đánh số (Mục lục, Danh mục bảng biểu/hình ảnh,
+    Lời cảm ơn, Tóm tắt, Kết luận, Tài liệu tham khảo, Phụ lục...) để sang trang mới.
+    """
+    clean = " ".join((text or "").strip().split())
+    if not clean or len(clean) > 120 or "\n" in (text or ""):
+        return False
+    if clean.endswith((":", ";", ",")):
+        return False
+    if not (is_frontmatter_heading_text(clean) or _MAJOR_STANDALONE_H1_RE.match(clean)):
+        return False
+    sname = (style_name or "").strip().lower()
+    has_heading_cue = (
+        is_all_bold
+        or clean.isupper()
+        or is_centered
+        or (max_pt is not None and max_pt >= 14.0)
+        or sname.startswith(("heading", "tiêu đề", "toc heading"))
+    )
+    return bool(has_heading_cue)
+
+
+def paragraph_page_break_flags(
+    p_el,
+    w_ns: str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+) -> Tuple[bool, bool, bool]:
+    """
+    Phân tích ngắt trang cứng (<w:br w:type="page"/>) bên trong một <w:p> (dùng chung lxml & ElementTree).
+    Trả về (has_visible_content, starts_with_page_break, ends_with_page_break).
+    """
+    if p_el is None:
+        return False, False, False
+
+    w_br = f"{{{w_ns}}}br"
+    w_type = f"{{{w_ns}}}type"
+    w_t = f"{{{w_ns}}}t"
+    w_drawing = f"{{{w_ns}}}drawing"
+    w_pict = f"{{{w_ns}}}pict"
+    w_fld_simple = f"{{{w_ns}}}fldSimple"
+    w_fld_char = f"{{{w_ns}}}fldChar"
+    w_fld_char_type = f"{{{w_ns}}}fldCharType"
+    w_ppr = f"{{{w_ns}}}pPr"
+
+    saw_content = False
+    starts_with_break = False
+    last_was_break = False
+
+    def _walk(node) -> None:
+        nonlocal saw_content, starts_with_break, last_was_break
+        tag = node.tag
+        if tag == w_ppr:
+            return
+        if tag == w_br:
+            if (node.attrib.get(w_type) or "").strip().lower() == "page":
+                if not saw_content:
+                    starts_with_break = True
+                last_was_break = True
+            return
+        if tag == w_t:
+            if (node.text or "").strip():
+                saw_content = True
+                last_was_break = False
+            return
+        if tag in (w_drawing, w_pict, w_fld_simple):
+            saw_content = True
+            last_was_break = False
+            return
+        if tag == w_fld_char:
+            if (node.attrib.get(w_fld_char_type) or "").strip().lower() == "begin":
+                saw_content = True
+                last_was_break = False
+            return
+        for ch in list(node):
+            _walk(ch)
+
+    for child in list(p_el):
+        _walk(child)
+
+    return saw_content, starts_with_break, last_was_break
+
+
 def detect_content_start_section(
     section_h1s: Sequence[Sequence[str]],
     section_has_toc: Sequence[bool],
@@ -765,6 +879,7 @@ def compute_section_page_plans(
     single_section_has_cover: bool = False,
     sec0_has_title_style: bool = False,
     sec0_has_h1: bool = False,
+    sec0_has_frontmatter: bool = False,
     sec0_non_empty_count: int = 0,
     orig_sec_diff_first: Sequence[bool] = (),
     orig_sec_has_pg_borders: Sequence[bool] = (),
@@ -834,10 +949,15 @@ def compute_section_page_plans(
         explicit_restart = True
     else:
         for i in range(1, num_sections):
-            if orig_pg_starts[i] == 1:
+            if orig_pg_starts[i] == 1 and orig_pg_fmts[i] in (None, "decimal"):
                 arabic_start_idx = i
                 break
-        if arabic_start_idx is None and preset.frontmatter_roman:
+        has_frontmatter_signal = (
+            sec0_has_frontmatter
+            or any(section_has_toc)
+            or any(is_frontmatter_heading_text(h) for hs in section_h1s for h in hs)
+        )
+        if arabic_start_idx is None and (preset.frontmatter_roman or has_frontmatter_signal):
             arabic_start_idx = detect_content_start_section(
                 section_h1s,
                 section_has_toc,
@@ -849,7 +969,7 @@ def compute_section_page_plans(
     sec0_is_real_cover = (num_sections > 1) and (
         bool(orig_sec_has_pg_borders[0])
         or sec0_has_title_style
-        or (sec0_non_empty_count <= 25 and not sec0_has_h1)
+        or (sec0_non_empty_count <= 25 and not sec0_has_h1 and not sec0_has_frontmatter)
     )
     legacy_skip_sec0 = (
         (not pn_explicit)
@@ -931,7 +1051,7 @@ def compute_section_page_plans(
             if arabic_start_idx is not None and idx == arabic_start_idx:
                 if explicit_restart:
                     pg_num_fmt = "decimal"
-                    pg_num_start = 1
+                    pg_num_start = orig_pg_starts[idx] if orig_pg_starts[idx] is not None else 1
                 elif orig_pg_fmts[idx] and orig_pg_fmts[idx] != "decimal":
                     pg_num_fmt = "decimal"
                     pg_num_start = orig_pg_starts[idx]

@@ -6,8 +6,9 @@ không phụ thuộc thư viện bên thứ ba (python-docx / lxml).
 
 Tự động được kích hoạt khi chạy trên sandbox (ví dụ Gemini Web / ChatGPT Web không có
 sẵn python-docx và không có mạng để pip install). Hỗ trợ đầy đủ các thao tác định dạng lõi,
-tạo mới XML Header/Footer & quan hệ OOXML, đánh số trang đa section (vn-footer, nd30, thesis,
-La Mã tiền nội dung) và kiểm tra cấu trúc (audit / inspect).
+tạo Style thiếu (Heading 1–3, TOC, TableofFigures), chú thích SEQ, sang trang mục lớn
+(<w:pageBreakBefore/>), tạo mới XML Header/Footer & quan hệ OOXML, đánh số trang đa section
+(vn-footer, nd30, thesis, La Mã tiền nội dung) và kiểm tra cấu trúc (audit / inspect).
 """
 
 import copy
@@ -27,8 +28,11 @@ from report_presets import (
     get_preset,
     inspect_hf_element_stats,
     is_cover_location_date,
+    is_frontmatter_heading_text,
     is_grayscale_hex,
+    is_major_unnumbered_heading,
     is_non_indented_list_like,
+    paragraph_page_break_flags,
 )
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -227,6 +231,18 @@ def _p_has_field(p_el: ET.Element) -> bool:
     return p_el.find(".//" + _w("fldChar")) is not None or p_el.find(".//" + _w("fldSimple")) is not None
 
 
+def _p_field_instrs(p_el: ET.Element) -> List[str]:
+    instrs: List[str] = []
+    for instr in p_el.findall(".//" + _w("instrText")):
+        if instr.text:
+            instrs.append(instr.text)
+    for fld in p_el.findall(".//" + _w("fldSimple")):
+        raw = fld.get(_w("instr"))
+        if raw:
+            instrs.append(raw)
+    return instrs
+
+
 def _p_has_hyperlink(p_el: ET.Element) -> bool:
     return p_el.find(_w("hyperlink")) is not None
 
@@ -396,6 +412,16 @@ def _set_p_keep_next(p_el: ET.Element, enabled: bool = True) -> None:
         _set_child_ordered(pPr, ET.Element(_w("keepNext")), "keepNext", PPR_ORDER)
     else:
         _remove_children(pPr, "keepNext")
+
+
+def _set_p_page_break_before(p_el: ET.Element, enabled: bool = True) -> None:
+    if enabled:
+        pPr = _get_or_add(p_el, _w("pPr"), PPR_ORDER)
+        _set_child_ordered(pPr, ET.Element(_w("pageBreakBefore")), "pageBreakBefore", PPR_ORDER)
+    else:
+        pPr = p_el.find(_w("pPr"))
+        if pPr is not None:
+            _remove_children(pPr, "pageBreakBefore")
 
 
 def _r_color_hex(r_el: ET.Element) -> Optional[str]:
@@ -995,20 +1021,29 @@ def _configure_sect_page_setup(sectPr: ET.Element, preset: ReportPreset) -> floa
     return preset.printable_width_for_section(is_landscape=is_land)
 
 
-def _doc_has_toc_field(doc_root: ET.Element) -> bool:
+def _doc_toc_flags(doc_root: ET.Element) -> Tuple[bool, bool]:
+    instrs: List[str] = []
     for instr in doc_root.findall(".//" + _w("instrText")):
-        if "TOC" in (instr.text or "").upper():
-            return True
+        if instr.text:
+            instrs.append(instr.text.upper())
     for fld in doc_root.findall(".//" + _w("fldSimple")):
-        if "TOC" in (fld.get(_w("instr")) or "").upper():
-            return True
-    return False
+        raw = fld.get(_w("instr"))
+        if raw:
+            instrs.append(raw.upper())
+    has_toc = any("TOC" in ins for ins in instrs)
+    has_tof = any("TOC" in ins and "\\C" in ins for ins in instrs)
+    return has_toc, has_tof
+
+
+def _doc_has_toc_field(doc_root: ET.Element) -> bool:
+    return _doc_toc_flags(doc_root)[0]
 
 
 def _update_styles_xml(
     styles_root: ET.Element,
     preset: ReportPreset,
     has_toc_field: bool = False,
+    has_tof_field: bool = False,
 ) -> Dict[str, str]:
     style_map = _build_style_map(styles_root)
 
@@ -1058,6 +1093,8 @@ def _update_styles_xml(
         ol_el.set(_w("val"), str(ol_lvl))
         _set_child_ordered(pPr, ol_el, "outlineLvl", PPR_ORDER)
         _set_p_spacing(st, 1.15, sp_b, sp_a)
+        if ol_lvl == 0:
+            _remove_children(pPr, "pageBreakBefore")
         rPr = _get_or_add(st, _w("rPr"))
         _set_rpr_font(
             rPr,
@@ -1084,6 +1121,17 @@ def _update_styles_xml(
                 color_hex=preset.colors.text,
                 all_caps=toc_caps,
             )
+
+    if has_tof_field:
+        tof_st = _ensure_style("TableofFigures", "table of figures")
+        _set_p_spacing(tof_st, preset.line_spacing, 0.0, preset.space_after_pt)
+        _set_p_first_line_indent(tof_st, 0.0)
+        _set_rpr_font(
+            _get_or_add(tof_st, _w("rPr")),
+            preset.font_body,
+            preset.body_size_pt,
+            color_hex=preset.colors.text,
+        )
 
     if preset.monochrome:
         for st in styles_root.findall(_w("style")):
@@ -1691,7 +1739,13 @@ def reformat_docx_stdlib(
 
     resolved_style_ids = {"Heading 1": "Heading1", "Heading 2": "Heading2", "Heading 3": "Heading3"}
     if styles_root is not None:
-        resolved_style_ids = _update_styles_xml(styles_root, preset, has_toc_field=_doc_has_toc_field(doc_root))
+        has_toc_fld, has_tof_fld = _doc_toc_flags(doc_root)
+        resolved_style_ids = _update_styles_xml(
+            styles_root,
+            preset,
+            has_toc_field=has_toc_fld,
+            has_tof_field=has_tof_fld,
+        )
         style_map = _build_style_map(styles_root)
 
     if "word/settings.xml" in entries:
@@ -1723,6 +1777,7 @@ def reformat_docx_stdlib(
         "sections": len(sections),
         "headings_formatted": 0,
         "headings_promoted": 0,
+        "section_page_breaks": 0,
         "paragraphs_formatted": 0,
         "justified_splits": 0,
         "captions_formatted": 0,
@@ -1779,8 +1834,27 @@ def reformat_docx_stdlib(
     cover_section_active = False
     if len(sections) > 1:
         has_pg_bdr = sections[0].find(_w("pgBorders")) is not None
-        sec0_ps = [p for p in body.findall(_w("p")) if p_sec_map.get(p) == 0 and _p_text(p).strip()]
-        cover_section_active = has_pg_bdr or len(sec0_ps) <= 25
+        sec0_ps = [
+            p for p in body.findall(_w("p"))
+            if p_sec_map.get(p) == 0 and (_p_text(p).strip() or _p_has_field(p))
+        ]
+        sec0_has_title = any(
+            style_map.get(_get_p_style_id(p), _get_p_style_id(p).lower()) in ("title", "subtitle", "tiêu đề", "phụ đề")
+            for p in sec0_ps
+        )
+        sec0_looks_frontmatter = any(
+            (
+                _p_has_field(p)
+                and any("TOC" in ins.upper() for ins in _p_field_instrs(p))
+            )
+            or is_frontmatter_heading_text(_p_text(p))
+            for p in sec0_ps
+        )
+        cover_section_active = (
+            has_pg_bdr
+            or sec0_has_title
+            or (len(sec0_ps) <= 25 and not sec0_looks_frontmatter)
+        )
 
     if cover_section_active:
         sec0 = sections[0]
@@ -1839,29 +1913,72 @@ def reformat_docx_stdlib(
                                 _collapse_empty_p(tail_ch)
 
     # 2. Duyệt từng đoạn văn bản
+    p_after_nonempty_tbl = set()
+    saw_nonempty_tbl = False
+    for ch in list(body):
+        if ch.tag == _w("tbl"):
+            if (
+                any((t.text or "").strip() for t in ch.findall(".//" + _w("t")))
+                or ch.find(".//" + _w("drawing")) is not None
+                or ch.find(".//" + _w("pict")) is not None
+            ):
+                saw_nonempty_tbl = True
+        elif ch.tag == _w("p") and saw_nonempty_tbl:
+            p_after_nonempty_tbl.add(ch)
+            saw_nonempty_tbl = False
+
+    prev_sec_idx: Optional[int] = None
+    seen_major_in_section = False
+    pending_page_break = False
+
     for p in body.findall(_w("p")):
         sec_idx = p_sec_map.get(p, max(0, len(sec_printables) - 1))
+        if sec_idx != prev_sec_idx:
+            prev_sec_idx = sec_idx
+            seen_major_in_section = False
+            pending_page_break = False
+        elif p in p_after_nonempty_tbl:
+            pending_page_break = False
+
         sec_printable = sec_printables[sec_idx] if sec_idx < len(sec_printables) else default_printable
+        has_p_content, starts_br, ends_br = paragraph_page_break_flags(p, w_ns=W_NS)
 
         if _p_has_drawing(p):
             _set_p_jc(p, "center")
             _set_p_first_line_indent(p, 0.0)
             stats["images_resized"] += _clamp_p_images(p, sec_printable)
+            pending_page_break = ends_br
             continue
 
         if _p_has_field(p):
-            for instr in p.findall(".//" + _w("instrText")):
-                if "TOC" in (instr.text or "").upper():
-                    if 0 <= sec_idx < len(section_has_toc):
-                        section_has_toc[sec_idx] = True
-                    break
-            for r in p.findall(_w("r")):
-                if not _is_mono_r(r):
-                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body)
-            continue
+            instrs = _p_field_instrs(p)
+            has_toc_instr = any("TOC" in ins.upper() for ins in instrs)
+            if has_toc_instr and 0 <= sec_idx < len(section_has_toc):
+                section_has_toc[sec_idx] = True
+            has_seq_instr = any("SEQ" in ins.upper() for ins in instrs)
+            cand_txt = _p_text(p).strip()
+            is_seq_caption = (
+                not has_toc_instr
+                and has_seq_instr
+                and not (cover_section_active and sec_idx == 0)
+                and bool(CAPTION_RE.match(cand_txt))
+                and len(cand_txt) <= 220
+            )
+            if not is_seq_caption:
+                for r in p.findall(_w("r")):
+                    if not _is_mono_r(r):
+                        _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body)
+                if has_toc_instr:
+                    seen_major_in_section = True
+                pending_page_break = ends_br
+                continue
 
         txt = _p_text(p).strip()
         if not txt:
+            if ends_br:
+                pending_page_break = True
+            elif has_p_content:
+                pending_page_break = False
             continue
 
         sid = _get_p_style_id(p)
@@ -1904,6 +2021,14 @@ def reformat_docx_stdlib(
                 _set_p_jc(p, "left")
 
             if h_level == 1:
+                if seen_major_in_section:
+                    if preset.section_page_break:
+                        if not pending_page_break and not starts_br:
+                            _set_p_page_break_before(p, True)
+                            stats["section_page_breaks"] += 1
+                    else:
+                        _set_p_page_break_before(p, False)
+                seen_major_in_section = True
                 for r in p.findall(_w("r")):
                     _set_rpr_font(
                         _get_or_add(r, _w("rPr")),
@@ -1926,6 +2051,7 @@ def reformat_docx_stdlib(
                 for r in p.findall(_w("r")):
                     _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_heading, preset.h3_size_pt, bold=preset.h3_bold, italic=preset.h3_italic, color_hex=preset.colors.tertiary)
             stats["headings_formatted"] += 1
+            pending_page_break = ends_br
             continue
 
         if CAPTION_RE.match(txt) and len(txt) <= 220 and not in_cover_sec:
@@ -1944,13 +2070,43 @@ def reformat_docx_stdlib(
                     color_hex=preset.colors.muted,
                 )
             stats["captions_formatted"] += 1
+            pending_page_break = ends_br
             continue
 
         jc = _get_p_jc(p)
         is_centered_or_right = jc in ("center", "right")
         has_list = _p_has_num_pr(p) or ("list" in sname) or ("bullet" in sname)
+        run_sizes = [sz for sz in (_run_size_pt(r) for r in p.findall(_w("r"))) if sz is not None]
+        max_run_pt = max(run_sizes) if run_sizes else None
+        is_major_unnumbered = (
+            not in_cover_sec
+            and not is_title_style
+            and not has_list
+            and is_major_unnumbered_heading(
+                txt,
+                is_all_bold=_p_is_all_bold(p),
+                is_centered=(jc == "center"),
+                max_pt=max_run_pt,
+                style_name=sname,
+            )
+        )
 
-        if not is_centered_or_right and not in_cover_sec and not is_title_style:
+        if is_major_unnumbered:
+            if 0 <= sec_idx < len(section_h1s):
+                section_h1s[sec_idx].append(txt)
+            if seen_major_in_section:
+                if preset.section_page_break:
+                    if not pending_page_break and not starts_br:
+                        _set_p_page_break_before(p, True)
+                        stats["section_page_breaks"] += 1
+                else:
+                    _set_p_page_break_before(p, False)
+            seen_major_in_section = True
+            _set_p_keep_next(p, True)
+            _set_p_first_line_indent(p, 0.0)
+            if not is_centered_or_right:
+                _set_p_jc(p, "left")
+        elif not is_centered_or_right and not in_cover_sec and not is_title_style:
             _set_p_jc(p, "both" if preset.body_align == "justify" else "left")
             if not has_list:
                 pPr = p.find(_w("pPr"))
@@ -1985,6 +2141,7 @@ def reformat_docx_stdlib(
                     _remove_children(pPr_t, "pBdr")
             _neutralize_el_colors_to_mono(p, border_hex=preset.colors.code_border, fill_hex=preset.colors.code_bg)
         stats["paragraphs_formatted"] += 1
+        pending_page_break = ends_br
 
     # 3. Chuẩn hóa bảng
     for tbl in body.findall(_w("tbl")):
@@ -2084,6 +2241,9 @@ def reformat_docx_stdlib(
             single_section_has_cover=single_section_has_cover,
             sec0_has_title_style=sec0_has_title_style,
             sec0_has_h1=sec0_has_h1,
+            sec0_has_frontmatter=bool(
+                section_has_toc[0] or any(is_frontmatter_heading_text(h) for h in section_h1s[0])
+            ),
             sec0_non_empty_count=sec0_non_empty_count,
             orig_sec_diff_first=orig_sec_diff_first,
             orig_sec_has_pg_borders=orig_sec_has_pg_borders,

@@ -8,8 +8,10 @@ Tạo bộ file báo cáo mẫu cho dự án `docx-report-formatter`:
                                         ảnh và bảng tràn lề, thiếu Header/Footer chuẩn)
                                         để người dùng kiểm thử `--inspect` và `format_docx.py`.
 2. `examples/bao_cao_mau_chuan.docx` : Bản báo cáo mẫu đã chuẩn hóa hoàn chỉnh theo preset
-                                        `vn-standard` bằng `scripts/format_docx.py` (tùy chọn
-                                        cập nhật Mục lục và xuất `bao_cao_mau_chuan.pdf` qua Word COM).
+                                        `vn-standard` (`--monochrome --no-h1-border --no-header`),
+                                        sang trang tự động cho các mục lớn, đánh số La Mã `i, ii, iii`
+                                        cho tiền nội dung & Ả Rập cho nội dung chính (tùy chọn
+                                        cập nhật Mục lục/Danh mục và xuất `bao_cao_mau_chuan.pdf`).
 
 Cách dùng:
     py -3 examples/create_sample_report.py
@@ -213,14 +215,18 @@ def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
     return out_png
 
 
-def _add_toc_field(doc: docx.Document) -> None:
-    """Chèn trường Mục lục tự động chuẩn Word (TOC \\o '1-3' \\h \\z \\u)."""
+def _add_toc_field(
+    doc: docx.Document,
+    instr_text: str = ' TOC \\o "1-3" \\h \\z \\u ',
+    hint_text: str = "(Mục lục tự động — nhấn F9 trong Microsoft Word hoặc mở file để cập nhật số trang)",
+) -> None:
+    """Chèn trường Mục lục / Danh mục tự động chuẩn Word (TOC / Table of Figures)."""
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
     p.paragraph_format.space_after = Pt(6)
     runs_spec = [
         ("begin", None),
-        (None, ' TOC \\o "1-3" \\h \\z \\u '),
+        (None, instr_text),
         ("separate", None),
     ]
     for ftype, instr in runs_spec:
@@ -232,7 +238,7 @@ def _add_toc_field(doc: docx.Document) -> None:
         else:
             r._r.append(parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve">{instr}</w:instrText>'))
 
-    r_hint = p.add_run("(Mục lục tự động — nhấn F9 trong Microsoft Word hoặc mở file để cập nhật số trang)")
+    r_hint = p.add_run(hint_text)
     r_hint.font.name = "Times New Roman"
     r_hint.font.size = Pt(12)
     r_hint.font.italic = True
@@ -242,6 +248,40 @@ def _add_toc_field(doc: docx.Document) -> None:
     r_end.font.name = "Times New Roman"
     r_end.font.size = Pt(13)
     r_end._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+
+
+def _add_caption_paragraph(
+    doc: docx.Document,
+    label: str,
+    title_text: str,
+    *,
+    seq_num: int,
+    font_name: str = "Arial",
+    size_pt: float = 11.0,
+) -> docx.text.paragraph.Paragraph:
+    """Chèn chú thích Hình/Bảng kèm trường SEQ để tự động cập nhật Danh mục bảng biểu / hình ảnh."""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(6)
+
+    def _mk_run(txt: str = "") -> docx.text.run.Run:
+        r = p.add_run(txt)
+        r.font.name = font_name
+        r.font.size = Pt(size_pt)
+        r.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+        return r
+
+    _mk_run(f"{label} ")
+    _mk_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="begin"/>'))
+    _mk_run()._r.append(
+        parse_xml(f'<w:instrText {nsdecls("w")} xml:space="preserve"> SEQ {label} \\* ARABIC </w:instrText>')
+    )
+    _mk_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="separate"/>'))
+    _mk_run(str(seq_num))
+    _mk_run()._r.append(parse_xml(f'<w:fldChar {nsdecls("w")} w:fldCharType="end"/>'))
+    _mk_run(f". {title_text}")
+    return p
 
 
 def _add_styled_paragraph(
@@ -450,7 +490,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     sec1.left_margin = Cm(1.8)
     sec1.right_margin = Cm(1.5)
 
-    # Mục lục tự động
+    # Mục lục, Danh mục bảng biểu & Danh mục hình ảnh tự động
     _add_styled_paragraph(
         doc,
         "MỤC LỤC",
@@ -463,6 +503,40 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         space_after_pt=10,
     )
     _add_toc_field(doc)
+
+    _add_styled_paragraph(
+        doc,
+        "DANH MỤC BẢNG BIỂU",
+        font_name="Arial",
+        size_pt=15,
+        bold=True,
+        color_rgb=RGBColor(0x1F, 0x1F, 0x1F),
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_before_pt=14,
+        space_after_pt=8,
+    )
+    _add_toc_field(
+        doc,
+        instr_text=' TOC \\h \\z \\c "Bảng" ',
+        hint_text="(Danh mục bảng biểu tự động — nhấn F9 trong Microsoft Word hoặc mở file để cập nhật)",
+    )
+
+    _add_styled_paragraph(
+        doc,
+        "DANH MỤC HÌNH ẢNH",
+        font_name="Arial",
+        size_pt=15,
+        bold=True,
+        color_rgb=RGBColor(0x1F, 0x1F, 0x1F),
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_before_pt=14,
+        space_after_pt=8,
+    )
+    _add_toc_field(
+        doc,
+        instr_text=' TOC \\h \\z \\c "Hình" ',
+        hint_text="(Danh mục hình ảnh tự động — nhấn F9 trong Microsoft Word hoặc mở file để cập nhật)",
+    )
 
     # =========================================================================
     # SECTION 2: NỘI DUNG CHÍNH (Khổ dọc, bắt đầu đánh số trang từ 1)
@@ -505,8 +579,8 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         "Bộ công cụ docx-report-formatter được xây dựng nhằm tự động hóa việc chuẩn hóa toàn diện tệp .docx có sẵn "
         "theo quy chuẩn thống nhất vn-standard.\n"
         "Tài liệu mẫu này minh họa đồng thời nội dung quy chuẩn trình bày báo cáo tại Việt Nam và khả năng xử lý "
-        "các thành phần phức tạp như trang bìa có khung viền, mục lục tự động, danh sách phân cấp, bảng dữ liệu, "
-        "hình ảnh kỹ thuật và phụ lục khổ giấy ngang.",
+        "các thành phần phức tạp như trang bìa có khung viền, mục lục tự động, danh mục bảng biểu và hình ảnh, "
+        "danh sách phân cấp, bảng dữ liệu, hình ảnh kỹ thuật và phụ lục khổ giấy ngang.",
         font_name="Arial",
         size_pt=11,
         align=WD_ALIGN_PARAGRAPH.JUSTIFY,
@@ -563,12 +637,13 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_img.add_run().add_picture(str(diagram_png), width=Cm(20.0))
 
-    _add_styled_paragraph(
+    _add_caption_paragraph(
         doc,
-        "Hình 1. Sơ đồ quy trình phân tích, chuẩn hóa và kiểm định cấu trúc tệp .docx.",
+        "Hình",
+        "Sơ đồ quy trình phân tích, chuẩn hóa và kiểm định cấu trúc tệp .docx.",
+        seq_num=1,
         font_name="Arial",
         size_pt=11,
-        align=WD_ALIGN_PARAGRAPH.CENTER,
     )
 
     _add_styled_paragraph(doc, "2.2. Lệnh thực thi mẫu qua dòng lệnh", font_name="Arial", size_pt=12, bold=True)
@@ -592,12 +667,13 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         font_name="Calibri",
         size_pt=12,
     )
-    _add_styled_paragraph(
+    _add_caption_paragraph(
         doc,
-        "Bảng 1. Tổng hợp thông số kỹ thuật định dạng theo quy chuẩn vn-standard.",
+        "Bảng",
+        "Tổng hợp thông số kỹ thuật định dạng theo quy chuẩn vn-standard.",
+        seq_num=1,
         font_name="Arial",
         size_pt=11,
-        align=WD_ALIGN_PARAGRAPH.CENTER,
     )
 
     # Bảng 1 cố tình đặt rộng 20 cm và cột đều nhau 5 cm để kiểm chứng tự co khớp 16.0 cm + căn chỉnh cột
@@ -607,9 +683,9 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         ("2", "Lề trang (Trên / Dưới / Trái / Phải)", "2.0 / 2.0 / 3.0 / 2.0 cm (vùng in 16.0 cm)", "Phụ lục I Nghị định 30/2020/NĐ-CP"),
         ("3", "Phông chữ & Mã ký tự", "Times New Roman (4 vùng Unicode); Consolas", "TCVN 6909:2001; Nghị định 30/2020/NĐ-CP"),
         ("4", "Văn xuôi nội dung", "13.0 pt, giãn dòng 1.3, thụt đầu dòng 1.0 cm, JUSTIFY", "Dải chuẩn 13–14 pt, lùi đầu dòng 1–1.27 cm"),
-        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#1F1F1F)", "Tạo outlineLvl hỗ trợ Mục lục tự động"),
+        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#1F1F1F)", "Tạo outlineLvl hỗ trợ Mục lục; mỗi mục lớn sang trang mới"),
         ("6", "Bảng biểu & Chú thích", "Bảng 11.5 pt (tiêu đề #F2F2F2, không kẻ sọc); Caption 11.5 pt Italic", "Lặp tiêu đề tblHeader; chống vỡ dòng cantSplit"),
-        ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang đánh số căn giữa 1, 2... (10.0 pt)", "Ẩn trên trang bìa & Mục lục; đánh số từ nội dung"),
+        ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang căn giữa i, ii... / 1, 2... (10.0 pt)", "Ẩn trên trang bìa; tiền nội dung La Mã; nội dung từ 1"),
     ]
     tbl1 = doc.add_table(rows=len(tbl1_rows), cols=4, style="Table Grid")
     set_table_fixed_widths(tbl1, [5.0, 5.0, 5.0, 5.0])
@@ -624,12 +700,13 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     # 3. KẾT QUẢ KIỂM ĐỊNH VÀ TÀI LIỆU TRÍCH DẪN
     _add_styled_paragraph(doc, "3. Kết quả kiểm định và tài liệu trích dẫn", font_name="Arial", size_pt=13, bold=True)
     _add_styled_paragraph(doc, "3.1. Đối chiếu chỉ tiêu trước và sau chuẩn hóa", font_name="Arial", size_pt=12, bold=True)
-    _add_styled_paragraph(
+    _add_caption_paragraph(
         doc,
-        "Bảng 2. Kết quả đối chiếu chỉ tiêu kỹ thuật của tài liệu mẫu trước và sau khi chuẩn hóa.",
+        "Bảng",
+        "Kết quả đối chiếu chỉ tiêu kỹ thuật của tài liệu mẫu trước và sau khi chuẩn hóa.",
+        seq_num=2,
         font_name="Arial",
         size_pt=11,
-        align=WD_ALIGN_PARAGRAPH.CENTER,
     )
 
     tbl2_rows = [
@@ -688,12 +765,13 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         font_name="Calibri",
         size_pt=12,
     )
-    _add_styled_paragraph(
+    _add_caption_paragraph(
         doc,
-        "Bảng 3. Ma trận đối chiếu chi tiết giữa vn-standard, Nghị định 30/2020/NĐ-CP và TCVN 7320:2003.",
+        "Bảng",
+        "Ma trận đối chiếu chi tiết giữa vn-standard, Nghị định 30/2020/NĐ-CP và TCVN 7320:2003.",
+        seq_num=3,
         font_name="Arial",
         size_pt=11,
-        align=WD_ALIGN_PARAGRAPH.CENTER,
     )
 
     # Bảng 6 cột cố tình đặt 27.6 cm (> 24.7 cm) để test tự co về đúng 24.7 cm trong Section Ngang
