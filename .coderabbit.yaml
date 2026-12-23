@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "vi-VN"
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  collapse_walkthrough: false
+
+  path_filters:
+    - "!dist/**"
+    - "!**/*.docx"
+    - "!**/*.pdf"
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+
+  tools:
+    ruff:
+      enabled: true
+    actionlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    pylint:
+      enabled: false
+    flake8:
+      enabled: false
+    markdownlint:
+      enabled: false
+    yamllint:
+      enabled: false
+    languagetool:
+      enabled: false
+
+  path_instructions:
+    - path: "scripts/**/*.py"
+      instructions: >-
+        Tập trung phát hiện lỗi logic, edge-case xử lý OOXML/XML (đặc biệt thứ tự
+        phần tử trong sectPr/pPr/rPr, quan hệ header/footer và namespace WordprocessingML)
+        và đảm bảo nguyên tắc tuyệt đối không làm biến đổi nội dung văn bản gốc.
+        Khi thay đổi hành vi ở format_docx.py hoặc docx_helpers.py, kiểm tra tính
+        đồng bộ tương ứng với động cơ dự phòng thuần Python trong stdlib_fallback.py
+        và cấu hình dùng chung trong report_presets.py.
+    - path: "scripts/package_skill.py"
+      instructions: >-
+        Kiểm tra danh sách file đóng gói cho cả gói web và gói agent đảm bảo khớp
+        với các module đang import và tài liệu trong SKILL.md, references/.
+    - path: "tests/**/*.py"
+      instructions: >-
+        Đánh giá độ phủ edge-case, tính thực chất của assertion và khả năng chạy
+        độc lập đa nền tảng (Windows và Ubuntu CI), bao gồm cả trường hợp kiểm thử
+        song song engine python-docx và stdlib_fallback.
+    - path: "SKILL.md"
+      instructions: >-
+        Đối chiếu tên cờ dòng lệnh, giá trị mặc định và đường dẫn script được mô tả
+        trong tài liệu với cài đặt thực tế trong scripts/format_docx.py và
+        scripts/report_presets.py; không chỉnh sửa phong cách hành văn tiếng Việt.
+    - path: "references/**/*.md"
+      instructions: >-
+        Kiểm tra tính nhất quán thông số quy chuẩn Việt Nam (khổ A4, lề, font,
+        đánh số trang, Nghị định 30) so với scripts/report_presets.py.
+
+chat:
+  auto_reply: true
