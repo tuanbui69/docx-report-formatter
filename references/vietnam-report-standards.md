@@ -13,14 +13,15 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
 | **Bề rộng in khả dụng** | Dọc `16.0 cm` (`9071 dxa`) · Ngang `24.7 cm` |
 | **Phông chữ chính & tiêu đề** | `Times New Roman` (đồng bộ 4 vùng Unicode, xóa theme font ẩn) |
 | **Phông chữ mã nguồn** | `Consolas` |
-| **Cỡ chữ nội dung** | `13.0 pt`, màu chữ `#1F1F1F` |
+| **Cỡ chữ nội dung** | `13.0 pt`, màu chữ `#000000` |
 | **Giãn dòng & khoảng cách đoạn** | Giãn dòng `1.3`, cách trước `0.0 pt`, cách sau `6.0 pt` |
 | **Căn lề văn xuôi** | `JUSTIFY` (Căn đều 2 bên), thụt đầu dòng `1.0 cm` |
-| **Heading 1** | `15.0 pt`, Bold, IN HOA (`<w:caps/>`), `#002060`, kẻ dưới (`#1F497D`), cách `14/6 pt`, tự động sang trang mới từ mục lớn thứ 2 (`<w:pageBreakBefore/>`) *(khi bật `--monochrome`: `#1F1F1F`, mặc định tắt kẻ dưới trừ khi kèm `--h1-border`)* |
-| **Heading 2** | `13.5 pt`, Bold, `#1F497D`, cách `11/4 pt` *(đơn sắc: `#1F1F1F`)* |
-| **Heading 3** | `13.0 pt`, Bold Italic, `#2E5A88`, cách `8/3 pt` *(đơn sắc: `#1F1F1F`)* |
-| **Bảng dữ liệu** | `11.5 pt`, Header nền `#E8EEF5`, chữ `#002060` Bold, xen kẽ `#F8FAFC`, viền `#A6B1C2` *(đơn sắc: nền `#F2F2F2`, chữ `#1F1F1F`, tắt xen kẽ, viền `#8C8C8C`)* |
-| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#595959` · Header/Footer `10.0 pt` `#595959`, giữ nguyên nội dung tùy chỉnh cũ nếu có; mặc định ẩn trang bìa, đánh số La Mã thường (`i, ii, iii`) ở Footer căn giữa cho phần tiền nội dung (`Mục lục`, `Danh mục`...) và số Ả Rập (`1, 2, 3`) cho nội dung chính (hỗ trợ `--no-frontmatter-roman`, `--page-number-style nd30|thesis`, 6 vị trí Header/Footer và 5 định dạng số trang) |
+| **Heading 1** | `15.0 pt`, Bold, IN HOA (`<w:caps/>`), `#000000`, mặc định không kẻ dưới (bật bằng `--h1-border`, đường kẻ `#000000`), cách `14/6 pt`, tự động sang trang mới từ mục lớn thứ 2 (`<w:pageBreakBefore/>`) |
+| **Heading 2** | `13.5 pt`, Bold, `#000000`, cách `11/4 pt` |
+| **Heading 3** | `13.0 pt`, Bold Italic, `#000000`, cách `8/3 pt` |
+| **Bảng dữ liệu** | `11.5 pt`, Header nền `#F2F2F2`, chữ `#000000` Bold, nền dòng dữ liệu `#FFFFFF` (không kẻ sọc), viền `#808080` |
+| **Chú thích & Header/Footer** | Caption `11.5 pt` Italic `#000000` · Header/Footer `10.0 pt` `#000000` (đường kẻ dưới Header `#808080` khi có văn bản), giữ nguyên nội dung tùy chỉnh cũ nếu có (đồng bộ font & trung hòa màu nổi sang bảng màu cơ bản); mặc định ẩn trang bìa, đánh số La Mã thường (`i, ii, iii`) ở Footer căn giữa cho phần tiền nội dung (`Mục lục`, `Danh mục`...) và số Ả Rập (`1, 2, 3`) cho nội dung chính (hỗ trợ `--no-frontmatter-roman`, `--page-number-style nd30|thesis`, 6 vị trí Header/Footer và 5 định dạng số trang) |
+| **Màu sắc & Trung hòa** | Toàn bộ tài liệu dùng bảng màu cơ bản 4 màu (`#000000` chữ & kẻ H1/bìa, `#808080` viền, `#F2F2F2` nền tiêu đề bảng & shading trung hòa, `#FFFFFF` nền dòng dữ liệu); tự động trung hòa màu nổi sẵn có trên khung bìa (`w:pgBorders`), `Title`/`Subtitle`, viền/nền đoạn (`w:pBdr`/`w:shd`), bảng dàn trang và Header/Footer về bảng màu cơ bản (giữ nguyên các sắc đen/xám có sẵn) |
 
 ---
 
@@ -46,4 +47,4 @@ Tài liệu tham chiếu chi tiết cho preset duy nhất `vn-standard` trong `r
    - Ảnh tràn lề tự thu nhỏ giữ đúng tỷ lệ, căn giữa; chú thích `Bảng X.` phía trên bảng bật `keep_with_next`.
 5. **Tùy biến linh hoạt qua CLI:**
    - Khi áp dụng `--size`, các cỡ chữ `Heading 1–3`, bảng và chú thích được dịch chuyển tương ứng để bảo toàn phân cấp thị giác.
-   - Hỗ trợ ghi đè `--font`, `--font-body`, `--font-heading`, `--font-mono`, `--margins`, `--line-spacing`, `--space-after`, `--align`, `--indent`, `--h1-uppercase`/`--no-h1-uppercase`, `--h1-border`/`--no-h1-border`, `--section-page-break`/`--no-section-page-break`, `--monochrome`, `--header-mode`, `--keep-hf`, `--no-header`, `--no-footer`, `--header-left`, `--header-right`, `--footer-left`, `--skip-first-page-hf`, `--page-number-style`, `--page-number-pos`, `--page-number-format`, `--page-number-label`, `--page-number-size`, `--page-number-italic`/`--no-page-number-italic`, `--frontmatter-roman`/`--no-frontmatter-roman`, `--page-start-section`, `--no-page-numbers`, `--force-page-numbers`, `--engine`, `--in-place`, `--pdf`.
+   - Hỗ trợ đầy đủ các cờ `--inspect`, `-o`/`--output`, `--in-place`, `--preset`, `--engine`, `--no-detect-headings`, `--font`, `--font-body`, `--font-heading`, `--font-mono`, `--size`, `--margins`, `--line-spacing`, `--space-after`, `--align`, `--indent`, `--h1-uppercase`/`--no-h1-uppercase`, `--h1-border`/`--no-h1-border`, `--section-page-break`/`--no-section-page-break`, `--header-mode`, `--keep-hf`, `--no-header`, `--no-footer`, `--header-left`, `--header-right`, `--footer-left`, `--skip-first-page-hf`, `--page-number-style`, `--page-number-pos`, `--page-number-format`, `--page-number-label`, `--page-number-size`, `--page-number-italic`/`--no-page-number-italic`, `--frontmatter-roman`/`--no-frontmatter-roman`, `--page-start-section`, `--no-page-numbers`, `--force-page-numbers`, `--pdf`, `--no-update-docx`.

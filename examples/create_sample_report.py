@@ -8,7 +8,7 @@ Tạo bộ file báo cáo mẫu cho dự án `docx-report-formatter`:
                                         ảnh và bảng tràn lề, thiếu Header/Footer chuẩn)
                                         để người dùng kiểm thử `--inspect` và `format_docx.py`.
 2. `examples/bao_cao_mau_chuan.docx` : Bản báo cáo mẫu đã chuẩn hóa hoàn chỉnh theo preset
-                                        `vn-standard` (`--monochrome --no-h1-border --no-header`),
+                                        mặc định `vn-standard` (bảng màu cơ bản 4 màu),
                                         sang trang tự động cho các mục lớn, đánh số La Mã `i, ii, iii`
                                         cho tiền nội dung & Ả Rập cho nội dung chính (tùy chọn
                                         cập nhật Mục lục/Danh mục và xuất `bao_cao_mau_chuan.pdf`).
@@ -57,7 +57,6 @@ from docx_helpers import (
     set_table_fixed_widths,
     set_xml_child_ordered,
 )
-from report_presets import apply_preset_overrides, get_preset
 from format_docx import (
     audit_docx,
     export_pdf_via_libreoffice,
@@ -77,19 +76,19 @@ def _load_ttf_font(candidates, size: int):
 
 
 def _make_fallback_diagram_png_bytes(width: int = 1800, height: int = 490) -> bytes:
-    """Sinh ảnh PNG đơn sắc hợp lệ bằng Python thuần khi môi trường chưa cài Pillow."""
+    """Sinh ảnh PNG theo bảng màu cơ bản 4 màu bằng Python thuần khi môi trường chưa cài Pillow."""
     def _chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
     white_row = b"\x00" + (b"\xff\xff\xff" * width)
-    border_row = b"\x00" + (b"\xff\xff\xff" * 20) + (b"\xbf\xbf\xbf" * (width - 40)) + (b"\xff\xff\xff" * 20)
+    border_row = b"\x00" + (b"\xff\xff\xff" * 20) + (b"\x80\x80\x80" * (width - 40)) + (b"\xff\xff\xff" * 20)
     side_row = (
         b"\x00"
         + (b"\xff\xff\xff" * 20)
-        + (b"\xbf\xbf\xbf" * 2)
-        + (b"\xf7\xf7\xf7" * (width - 44))
-        + (b"\xbf\xbf\xbf" * 2)
+        + (b"\x80\x80\x80" * 2)
+        + (b"\xf2\xf2\xf2" * (width - 44))
+        + (b"\x80\x80\x80" * 2)
         + (b"\xff\xff\xff" * 20)
     )
     rows: List[bytes] = []
@@ -113,7 +112,7 @@ def _make_fallback_diagram_png_bytes(width: int = 1800, height: int = 490) -> by
 
 
 def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
-    """Vẽ sơ đồ quy trình chuẩn hóa 3 bước của docx-report-formatter theo phong cách đơn sắc, trang nhã."""
+    """Vẽ sơ đồ quy trình chuẩn hóa 3 bước của docx-report-formatter theo bảng màu cơ bản 4 màu, trang nhã."""
     w, h = 1800, 490
     if not HAS_PILLOW or not use_pillow:
         out_png.write_bytes(_make_fallback_diagram_png_bytes(width=w, height=h))
@@ -128,14 +127,14 @@ def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
     f_box_body = _load_ttf_font(["segoeui.ttf", "arial.ttf", "times.ttf"], 17)
     f_badge = _load_ttf_font(["segoeuib.ttf", "arialbd.ttf", "timesbd.ttf"], 17)
 
-    # Khung ngoài thanh mảnh đơn sắc
-    draw.rectangle([20, 12, w - 20, h - 12], outline="#BFBFBF", width=2, fill="#FFFFFF")
+    # Khung ngoài thanh mảnh theo bảng màu cơ bản
+    draw.rectangle([20, 12, w - 20, h - 12], outline="#808080", width=2, fill="#FFFFFF")
 
     # Tiêu đề sơ đồ
     title_txt = "QUY TRÌNH CHUẨN HÓA TÀI LIỆU WORD (.DOCX) — VN-STANDARD"
     sub_txt = "Phân tích cấu trúc · Chuẩn hóa toàn diện XML/OOXML · Kiểm định tự động"
-    draw.text((w // 2, 42), title_txt, fill="#111111", font=f_title, anchor="mm")
-    draw.text((w // 2, 74), sub_txt, fill="#4A4A4A", font=f_sub, anchor="mm")
+    draw.text((w // 2, 42), title_txt, fill="#000000", font=f_title, anchor="mm")
+    draw.text((w // 2, 74), sub_txt, fill="#000000", font=f_sub, anchor="mm")
 
     steps = [
         {
@@ -185,29 +184,29 @@ def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
         x1 = x0 + card_w
         y1 = y0 + card_h
 
-        draw.rectangle([x0, y0, x1, y1], fill="#FFFFFF", outline="#262626", width=2)
+        draw.rectangle([x0, y0, x1, y1], fill="#FFFFFF", outline="#000000", width=2)
         draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y0 + 44], fill="#F2F2F2")
-        draw.line([(x0, y0 + 44), (x1, y0 + 44)], fill="#CCCCCC", width=1)
-        draw.text((x0 + 22, y0 + 22), st["badge"], fill="#111111", font=f_badge, anchor="lm")
-        draw.text((x0 + 22, y0 + 74), st["title"], fill="#111111", font=f_box_title, anchor="lm")
-        draw.line([(x0 + 22, y0 + 98), (x1 - 22, y0 + 98)], fill="#8C8C8C", width=1)
+        draw.line([(x0, y0 + 44), (x1, y0 + 44)], fill="#808080", width=1)
+        draw.text((x0 + 22, y0 + 22), st["badge"], fill="#000000", font=f_badge, anchor="lm")
+        draw.text((x0 + 22, y0 + 74), st["title"], fill="#000000", font=f_box_title, anchor="lm")
+        draw.line([(x0 + 22, y0 + 98), (x1 - 22, y0 + 98)], fill="#808080", width=1)
 
         ly = y0 + 126
         for line in st["lines"]:
-            draw.text((x0 + 24, ly), line, fill="#1F1F1F", font=f_box_body, anchor="lm")
+            draw.text((x0 + 24, ly), line, fill="#000000", font=f_box_body, anchor="lm")
             ly += 36
 
         if idx < len(steps) - 1:
             ax0 = x1 + 14
             ax1 = x1 + gap - 14
             ay = y0 + card_h // 2
-            draw.line([(ax0, ay), (ax1 - 14, ay)], fill="#262626", width=4)
-            draw.polygon([(ax1, ay), (ax1 - 18, ay - 10), (ax1 - 18, ay + 10)], fill="#262626")
+            draw.line([(ax0, ay), (ax1 - 14, ay)], fill="#000000", width=4)
+            draw.polygon([(ax1, ay), (ax1 - 18, ay - 10), (ax1 - 18, ay + 10)], fill="#000000")
 
     draw.text(
         (w // 2, h - 36),
         "Hỗ trợ song song python-docx (OOXML) và động cơ dự phòng thuần Python (stdlib_fallback.py)",
-        fill="#4A4A4A",
+        fill="#000000",
         font=f_sub,
         anchor="mm",
     )
@@ -242,7 +241,7 @@ def _add_toc_field(
     r_hint.font.name = "Times New Roman"
     r_hint.font.size = Pt(12)
     r_hint.font.italic = True
-    r_hint.font.color.rgb = RGBColor(0x59, 0x59, 0x59)
+    r_hint.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
     r_end = p.add_run()
     r_end.font.name = "Times New Roman"
@@ -269,7 +268,7 @@ def _add_caption_paragraph(
         r = p.add_run(txt)
         r.font.name = font_name
         r.font.size = Pt(size_pt)
-        r.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+        r.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
         return r
 
     _mk_run(f"{label} ")
@@ -292,7 +291,7 @@ def _add_styled_paragraph(
     size_pt: float = 12.0,
     bold: bool = False,
     italic: bool = False,
-    color_rgb: RGBColor = RGBColor(0x1F, 0x1F, 0x1F),
+    color_rgb: RGBColor = RGBColor(0x00, 0x00, 0x00),
     align=None,
     space_before_pt: float = 0.0,
     space_after_pt: float = 6.0,
@@ -322,14 +321,14 @@ def _add_shaded_code_paragraph(doc: docx.Document, command_text: str) -> None:
     pPr.append(
         parse_xml(
             f'<w:pBdr {nsdecls("w")}>'
-            f'<w:top w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/>'
-            f'<w:left w:val="single" w:sz="4" w:space="6" w:color="CCCCCC"/>'
-            f'<w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/>'
-            f'<w:right w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/>'
+            f'<w:top w:val="single" w:sz="4" w:space="4" w:color="808080"/>'
+            f'<w:left w:val="single" w:sz="4" w:space="6" w:color="808080"/>'
+            f'<w:bottom w:val="single" w:sz="4" w:space="4" w:color="808080"/>'
+            f'<w:right w:val="single" w:sz="4" w:space="4" w:color="808080"/>'
             f'</w:pBdr>'
         )
     )
-    pPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="F7F7F7"/>'))
+    pPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="F2F2F2"/>'))
     r = p.add_run(command_text)
     r.font.name = "Courier New"
     r.font.size = Pt(10.5)
@@ -352,10 +351,10 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     sec0._sectPr.append(
         parse_xml(
             f'<w:pgBorders {nsdecls("w")} w:offsetFrom="page">'
-            f'<w:top w:val="double" w:sz="12" w:space="24" w:color="1F1F1F"/>'
-            f'<w:left w:val="double" w:sz="12" w:space="24" w:color="1F1F1F"/>'
-            f'<w:bottom w:val="double" w:sz="12" w:space="24" w:color="1F1F1F"/>'
-            f'<w:right w:val="double" w:sz="12" w:space="24" w:color="1F1F1F"/>'
+            f'<w:top w:val="double" w:sz="12" w:space="24" w:color="000000"/>'
+            f'<w:left w:val="double" w:sz="12" w:space="24" w:color="000000"/>'
+            f'<w:bottom w:val="double" w:sz="12" w:space="24" w:color="000000"/>'
+            f'<w:right w:val="double" w:sz="12" w:space="24" w:color="000000"/>'
             f'</w:pgBorders>'
         )
     )
@@ -371,7 +370,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     r_o1.font.name = "Calibri"
     r_o1.font.size = Pt(11)
     r_o1.font.bold = True
-    r_o1.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+    r_o1.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
     r_o2 = p_org.add_run("NHÓM CHUẨN HÓA TÀI LIỆU")
     r_o2.font.name = "Calibri"
     r_o2.font.size = Pt(11)
@@ -404,7 +403,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     r_type.font.name = "Arial"
     r_type.font.size = Pt(24)
     r_type.font.bold = True
-    r_type.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+    r_type.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
     p_title = doc.add_paragraph(style="Title")
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -415,7 +414,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     r_title.font.name = "Arial"
     r_title.font.size = Pt(17)
     r_title.font.bold = True
-    r_title.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+    r_title.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
     p_sub = doc.add_paragraph(style="Subtitle")
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -427,7 +426,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     r_sub.font.name = "Calibri"
     r_sub.font.size = Pt(13)
     r_sub.font.italic = True
-    r_sub.font.color.rgb = RGBColor(0x33, 0x33, 0x33)
+    r_sub.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
     for _ in range(3):
         _add_styled_paragraph(doc, "", font_name="Arial", size_pt=12, space_after_pt=12)
@@ -438,7 +437,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     set_table_borders(meta_tbl, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
     meta_rows = [
         ("Mã tài liệu:", "BCKT-2026-01"),
-        ("Quy chuẩn áp dụng:", "vn-standard (docx-report-formatter v0.2.0)"),
+        ("Quy chuẩn áp dụng:", "vn-standard (docx-report-formatter v0.4.0)"),
         ("Đơn vị thực hiện:", "Nhóm Chuẩn hóa Tài liệu Kỹ thuật"),
         ("Người lập báo cáo:", "Nguyễn Văn An"),
         ("Ngày hoàn thành:", "11/12/2026"),
@@ -453,14 +452,14 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         r0.font.name = "Calibri"
         r0.font.size = Pt(12.5)
         r0.font.bold = True
-        r0.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+        r0.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
         p1 = c1.paragraphs[0]
         p1.paragraph_format.space_after = Pt(2)
         r1 = p1.add_run(val)
         r1.font.name = "Calibri"
         r1.font.size = Pt(12.5)
-        r1.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+        r1.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
     for _ in range(2):
         _add_styled_paragraph(doc, "", font_name="Arial", size_pt=12, space_after_pt=10)
@@ -471,7 +470,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         font_name="Calibri",
         size_pt=13,
         bold=True,
-        color_rgb=RGBColor(0x1F, 0x1F, 0x1F),
+        color_rgb=RGBColor(0x00, 0x00, 0x00),
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_after_pt=0,
     )
@@ -497,7 +496,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         font_name="Arial",
         size_pt=15,
         bold=True,
-        color_rgb=RGBColor(0x1F, 0x1F, 0x1F),
+        color_rgb=RGBColor(0x00, 0x00, 0x00),
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_before_pt=6,
         space_after_pt=10,
@@ -510,7 +509,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         font_name="Arial",
         size_pt=15,
         bold=True,
-        color_rgb=RGBColor(0x1F, 0x1F, 0x1F),
+        color_rgb=RGBColor(0x00, 0x00, 0x00),
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_before_pt=14,
         space_after_pt=8,
@@ -527,7 +526,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         font_name="Arial",
         size_pt=15,
         bold=True,
-        color_rgb=RGBColor(0x1F, 0x1F, 0x1F),
+        color_rgb=RGBColor(0x00, 0x00, 0x00),
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_before_pt=14,
         space_after_pt=8,
@@ -656,7 +655,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     )
     _add_shaded_code_paragraph(
         doc,
-        'py -3 "scripts/format_docx.py" "examples/bao_cao_mau_goc.docx" -o "examples/bao_cao_mau_chuan.docx" --monochrome --no-h1-border --no-header --footer-left "" --pdf',
+        'py -3 "scripts/format_docx.py" "examples/bao_cao_mau_goc.docx" -o "examples/bao_cao_mau_chuan.docx" --pdf',
     )
 
     _add_styled_paragraph(doc, "2.3. Bảng thông số kỹ thuật chuẩn vn-standard", font_name="Arial", size_pt=12, bold=True)
@@ -683,8 +682,8 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         ("2", "Lề trang (Trên / Dưới / Trái / Phải)", "2.0 / 2.0 / 3.0 / 2.0 cm (vùng in 16.0 cm)", "Phụ lục I Nghị định 30/2020/NĐ-CP"),
         ("3", "Phông chữ & Mã ký tự", "Times New Roman (4 vùng Unicode); Consolas", "TCVN 6909:2001; Nghị định 30/2020/NĐ-CP"),
         ("4", "Văn xuôi nội dung", "13.0 pt, giãn dòng 1.3, thụt đầu dòng 1.0 cm, JUSTIFY", "Dải chuẩn 13–14 pt, lùi đầu dòng 1–1.27 cm"),
-        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#1F1F1F)", "Tạo outlineLvl hỗ trợ Mục lục; mỗi mục lớn sang trang mới"),
-        ("6", "Bảng biểu & Chú thích", "Bảng 11.5 pt (tiêu đề #F2F2F2, không kẻ sọc); Caption 11.5 pt Italic", "Lặp tiêu đề tblHeader; chống vỡ dòng cantSplit"),
+        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#000000)", "Tạo outlineLvl hỗ trợ Mục lục; mỗi mục lớn sang trang mới"),
+        ("6", "Bảng biểu & Chú thích", "Bảng 11.5 pt (tiêu đề #F2F2F2, viền #808080); Caption 11.5 pt Italic #000000", "Lặp tiêu đề tblHeader; chống vỡ dòng cantSplit"),
         ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang căn giữa i, ii... / 1, 2... (10.0 pt)", "Ẩn trên trang bìa; tiền nội dung La Mã; nội dung từ 1"),
     ]
     tbl1 = doc.add_table(rows=len(tbl1_rows), cols=4, style="Table Grid")
@@ -711,11 +710,11 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
 
     tbl2_rows = [
         ("STT", "Chỉ tiêu kiểm tra", "Số lỗi trước xử lý", "Số lỗi sau xử lý", "Tỷ lệ đạt (%)"),
-        ("1", "Sai lệch khổ giấy A4 và lề trang chuẩn", "2", "0", "100.0"),
+        ("1", "Sai lệch khổ giấy A4 và lề trang chuẩn (4 section)", "4", "0", "100.0"),
         ("2", "Lẫn phông chữ ngoài hệ Unicode 4 vùng", "18", "0", "100.0"),
         ("3", "Đoạn văn JUSTIFY chứa ngắt dòng mềm (\\n)", "1", "0", "100.0"),
-        ("4", "Hình ảnh và bảng biểu vượt vùng in khả dụng", "3", "0", "100.0"),
-        ("5", "Đề mục gõ tay thiếu Style Heading & outlineLvl", "9", "0", "100.0"),
+        ("4", "Hình ảnh và bảng biểu vượt vùng in khả dụng", "4", "0", "100.0"),
+        ("5", "Đề mục gõ tay thiếu Style Heading & outlineLvl", "13", "0", "100.0"),
     ]
     tbl2 = doc.add_table(rows=len(tbl2_rows), cols=5, style="Table Grid")
     set_table_fixed_widths(tbl2, [3.8, 3.8, 3.8, 3.8, 3.8])
@@ -781,7 +780,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         ("2", "Lề trang (cm)", "Trên 2.0; Dưới 2.0; Trái 3.0; Phải 2.0", "Trên/Dưới 2.0–2.5; Trái 3.0–3.5; Phải 1.5–2.0", "Trái/Trên ≥ 2.5; Phải/Dưới ≥ 2.0", "Đủ khoảng trống đóng gáy"),
         ("3", "Phông & bộ mã", "Times New Roman (4 vùng Unicode)", "Times New Roman Unicode (TCVN 6909:2001)", "Phông tiếng Việt Unicode thông dụng", "Xóa w:*Theme tránh nhảy font"),
         ("4", "Cỡ chữ & giãn dòng", "13.0 pt; giãn dòng 1.3; cách sau 6.0 pt", "Cỡ 13–14 pt; giãn đơn đến 1.5; cách ≥ 6 pt", "Cỡ chữ rõ ràng; giãn dòng 1.5 lines", "Tối ưu đọc màn hình và bản in"),
-        ("5", "Đánh số trang", "Footer giữa: số 1, 2... (10.0 pt), bắt đầu từ nội dung", "Header giữa trang: số Ả Rập 13–14 pt, ẩn trang 1", "Đánh số liên tục bằng chữ số Ả Rập", "Ẩn trên trang bìa và Mục lục"),
+        ("5", "Đánh số trang", "Footer giữa (10.0 pt nghiêng): tiền nội dung i, ii...; nội dung 1, 2...", "Header giữa trang: số Ả Rập 13–14 pt, ẩn trang 1", "Đánh số liên tục bằng chữ số Ả Rập", "Ẩn trang bìa; hỗ trợ thêm style nd30 & thesis"),
     ]
     tbl3 = doc.add_table(rows=len(tbl3_rows), cols=6, style="Table Grid")
     set_table_fixed_widths(tbl3, [4.6, 4.6, 4.6, 4.6, 4.6, 4.6])
@@ -814,13 +813,13 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         r_role.font.name = "Calibri"
         r_role.font.size = Pt(12)
         r_role.font.bold = True
-        r_role.font.color.rgb = RGBColor(0x1F, 0x1F, 0x1F)
+        r_role.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
         r_note = p.add_run(note_txt)
         r_note.font.name = "Calibri"
         r_note.font.size = Pt(11)
         r_note.font.italic = True
-        r_note.font.color.rgb = RGBColor(0x59, 0x59, 0x59)
+        r_note.font.color.rgb = RGBColor(0x00, 0x00, 0x00)
 
         r_name = p.add_run(name_txt)
         r_name.font.name = "Calibri"
@@ -900,19 +899,10 @@ def generate_sample_reports(
     if verbose:
         print(f"OK [{'Bản gốc thô':<17}]: {raw_docx}")
 
-    mono_vn_preset = apply_preset_overrides(
-        get_preset("vn-standard"),
-        monochrome=True,
-        h1_border=False,
-    )
     vn_stats = reformat_docx(
         input_path=str(raw_docx),
         output_path=str(fmt_docx),
         preset_name="vn-standard",
-        preset_obj=mono_vn_preset,
-        no_header=True,
-        footer_left="",
-        skip_first_page_hf="auto",
         engine=engine,
     )
     if verbose:

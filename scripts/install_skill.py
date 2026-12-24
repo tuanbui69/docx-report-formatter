@@ -82,7 +82,7 @@ def resolve_target_roots(
     if target == "all":
         return list(roots.values())
     if target == "detected":
-        found = [p for p in roots.values() if p.exists()]
+        found = [p for p in roots.values() if p.exists() or p.parent.exists()]
         return found if found else [roots["agents"]]
     if target in roots:
         return [roots[target]]

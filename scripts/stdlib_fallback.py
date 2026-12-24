@@ -6,6 +6,7 @@ không phụ thuộc thư viện bên thứ ba (python-docx / lxml).
 
 Tự động được kích hoạt khi chạy trên sandbox (ví dụ Gemini Web / ChatGPT Web không có
 sẵn python-docx và không có mạng để pip install). Hỗ trợ đầy đủ các thao tác định dạng lõi,
+bảng màu cơ bản 4 màu (#000000, #808080, #F2F2F2, #FFFFFF, tự trung hòa màu nổi),
 tạo Style thiếu (Heading 1–3, TOC, TableofFigures), chú thích SEQ, sang trang mục lớn
 (<w:pageBreakBefore/>), tạo mới XML Header/Footer & quan hệ OOXML, đánh số trang đa section
 (vn-footer, nd30, thesis, La Mã tiền nội dung) và kiểm tra cấu trúc (audit / inspect).
@@ -432,7 +433,7 @@ def _r_color_hex(r_el: ET.Element) -> Optional[str]:
     return c.get(_w("val")) if c is not None else None
 
 
-def _neutralize_el_colors_to_mono(el: ET.Element, border_hex: str = "1F1F1F", fill_hex: str = "F7F7F7") -> None:
+def _neutralize_el_colors_to_mono(el: ET.Element, border_hex: str = "000000", fill_hex: str = "F2F2F2") -> None:
     for tag in ("pgBorders", "pBdr", "tblBorders", "tcBorders"):
         targets = [el] if el.tag == _w(tag) else el.findall(".//" + _w(tag))
         for bdr in targets:
@@ -858,10 +859,10 @@ def _populate_hf_root_stdlib(
     if not has_left_txt and not has_right_txt and pn_slot is None:
         return root
 
-    color_muted = preset.colors.muted
+    color_text = preset.colors.text
 
     def _add_lbl(val: str) -> None:
-        p_el.append(_make_hf_text_run(val, preset.font_body, preset.hf_size_pt, True, color_muted))
+        p_el.append(_make_hf_text_run(val, preset.font_body, preset.hf_size_pt, True, color_text))
 
     if not has_left_txt and not has_right_txt and pn_slot is not None:
         _reset_hf_tabs_stdlib(p_el, printable_cm, include_center=False, include_right=False)
@@ -929,13 +930,12 @@ def _sync_hf_part_fonts_stdlib(part_path: Optional[str], entries: Dict[str, byte
     hf_root = _parse_xml_bytes(entries[part_path])
     for r in hf_root.findall(".//" + _w("r")):
         mono_hex = (
-            preset.colors.muted
-            if (preset.monochrome and not is_grayscale_hex(_r_color_hex(r)))
+            preset.colors.text
+            if not is_grayscale_hex(_r_color_hex(r))
             else None
         )
         _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body, color_hex=mono_hex)
-    if preset.monochrome:
-        _neutralize_el_colors_to_mono(hf_root, border_hex=preset.colors.border, fill_hex=preset.colors.code_bg)
+    _neutralize_el_colors_to_mono(hf_root, border_hex=preset.colors.border, fill_hex=preset.colors.surface)
     entries[part_path] = _serialize_xml(hf_root)
 
 
@@ -1079,9 +1079,9 @@ def _update_styles_xml(
 
     # Headings
     h_specs = [
-        ("Heading1", "Heading 1", 0, preset.h1_size_pt, preset.h1_bold, False, preset.colors.primary, preset.h1_space_before_pt, preset.h1_space_after_pt),
-        ("Heading2", "Heading 2", 1, preset.h2_size_pt, preset.h2_bold, False, preset.colors.secondary, preset.h2_space_before_pt, preset.h2_space_after_pt),
-        ("Heading3", "Heading 3", 2, preset.h3_size_pt, preset.h3_bold, preset.h3_italic, preset.colors.tertiary, preset.h3_space_before_pt, preset.h3_space_after_pt),
+        ("Heading1", "Heading 1", 0, preset.h1_size_pt, preset.h1_bold, False, preset.colors.text, preset.h1_space_before_pt, preset.h1_space_after_pt),
+        ("Heading2", "Heading 2", 1, preset.h2_size_pt, preset.h2_bold, False, preset.colors.text, preset.h2_space_before_pt, preset.h2_space_after_pt),
+        ("Heading3", "Heading 3", 2, preset.h3_size_pt, preset.h3_bold, preset.h3_italic, preset.colors.text, preset.h3_space_before_pt, preset.h3_space_after_pt),
     ]
     resolved_ids: Dict[str, str] = {"Normal": _find_style_id_for_role(style_map, "Normal") or "Normal"}
     for sid_def, sname, ol_lvl, sz_pt, b_val, i_val, col_hex, sp_b, sp_a in h_specs:
@@ -1133,16 +1133,15 @@ def _update_styles_xml(
             color_hex=preset.colors.text,
         )
 
-    if preset.monochrome:
-        for st in styles_root.findall(_w("style")):
-            sid = (st.get(_w("styleId")) or "").strip()
-            sname = style_map.get(sid, sid.lower())
-            if sname in ("title", "subtitle", "tiêu đề", "phụ đề"):
-                _set_rpr_font(_get_or_add(st, _w("rPr")), preset.font_heading, color_hex=preset.colors.primary)
-                if sname in ("title", "tiêu đề"):
-                    st_pPr = st.find(_w("pPr"))
-                    if st_pPr is not None:
-                        _remove_children(st_pPr, "pBdr")
+    for st in styles_root.findall(_w("style")):
+        sid = (st.get(_w("styleId")) or "").strip()
+        sname = style_map.get(sid, sid.lower())
+        if sname in ("title", "subtitle", "tiêu đề", "phụ đề"):
+            _set_rpr_font(_get_or_add(st, _w("rPr")), preset.font_heading, color_hex=preset.colors.text)
+            if sname in ("title", "tiêu đề"):
+                st_pPr = st.find(_w("pPr"))
+                if st_pPr is not None:
+                    _remove_children(st_pPr, "pBdr")
 
     return resolved_ids
 
@@ -1480,9 +1479,7 @@ def _format_data_tbl(tbl_el: ET.Element, preset: ReportPreset, printable_cm: flo
                 m.set(_w("type"), "dxa")
             _set_child_ordered(tcPr, tcMar, "tcMar", TCPR_ORDER)
 
-            fill = preset.colors.table_header_bg if is_hdr else (
-                preset.colors.table_stripe_bg if preset.table_stripe and r_idx % 2 == 1 else "FFFFFF"
-            )
+            fill = preset.colors.surface if is_hdr else preset.colors.background
             shd = ET.Element(_w("shd"))
             shd.set(_w("val"), "clear")
             shd.set(_w("color"), "auto")
@@ -1510,11 +1507,10 @@ def _format_data_tbl(tbl_el: ET.Element, preset: ReportPreset, printable_cm: flo
                 for r_el in p.findall(_w("r")):
                     rPr = _get_or_add(r_el, _w("rPr"))
                     if _is_mono_r(r_el):
-                        _set_rpr_font(rPr, preset.font_mono, max(8.5, preset.table_font_size_pt - 1.0), color_hex=preset.colors.secondary)
+                        _set_rpr_font(rPr, preset.font_mono, max(8.5, preset.table_font_size_pt - 1.0), color_hex=preset.colors.text)
                         continue
-                    fg = preset.colors.table_header_fg if is_hdr else preset.colors.text
                     b_val = preset.table_header_bold if is_hdr else None
-                    _set_rpr_font(rPr, preset.font_body, preset.table_font_size_pt, bold=b_val, color_hex=fg)
+                    _set_rpr_font(rPr, preset.font_body, preset.table_font_size_pt, bold=b_val, color_hex=preset.colors.text)
 
 
 def audit_docx_stdlib(docx_path: str) -> Dict[str, Any]:
@@ -1762,11 +1758,10 @@ def reformat_docx_stdlib(
             f"--page-start-section {preset.page_start_section} vượt quá số section hiện có (0..{len(sections) - 1})."
         )
     sec_printables = [_configure_sect_page_setup(sec, preset) for sec in sections]
-    if preset.monochrome:
-        for sec in sections:
-            pg_bdr_el = sec.find(_w("pgBorders"))
-            if pg_bdr_el is not None:
-                _neutralize_el_colors_to_mono(pg_bdr_el, border_hex=preset.colors.primary)
+    for sec in sections:
+        pg_bdr_el = sec.find(_w("pgBorders"))
+        if pg_bdr_el is not None:
+            _neutralize_el_colors_to_mono(pg_bdr_el, border_hex=preset.colors.text)
     default_printable = sec_printables[-1] if sec_printables else preset.printable_width_cm
 
     stats: Dict[str, Any] = {
@@ -2035,21 +2030,21 @@ def reformat_docx_stdlib(
                         preset.font_heading,
                         preset.h1_size_pt,
                         bold=preset.h1_bold,
-                        color_hex=preset.colors.primary,
+                        color_hex=preset.colors.text,
                         all_caps=preset.h1_uppercase,
                     )
                 if preset.h1_bottom_border and _get_p_jc(p) != "center":
-                    _set_p_bottom_border(p, preset.colors.secondary, sz="6", space="4")
+                    _set_p_bottom_border(p, preset.colors.text, sz="6", space="4")
                 else:
                     pPr_h1 = p.find(_w("pPr"))
                     if pPr_h1 is not None:
                         _remove_children(pPr_h1, "pBdr")
             elif h_level == 2:
                 for r in p.findall(_w("r")):
-                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_heading, preset.h2_size_pt, bold=preset.h2_bold, color_hex=preset.colors.secondary)
+                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_heading, preset.h2_size_pt, bold=preset.h2_bold, color_hex=preset.colors.text)
             else:
                 for r in p.findall(_w("r")):
-                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_heading, preset.h3_size_pt, bold=preset.h3_bold, italic=preset.h3_italic, color_hex=preset.colors.tertiary)
+                    _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_heading, preset.h3_size_pt, bold=preset.h3_bold, italic=preset.h3_italic, color_hex=preset.colors.text)
             stats["headings_formatted"] += 1
             pending_page_break = ends_br
             continue
@@ -2067,7 +2062,7 @@ def reformat_docx_stdlib(
                     preset.font_body,
                     preset.caption_size_pt,
                     italic=preset.caption_italic,
-                    color_hex=preset.colors.muted,
+                    color_hex=preset.colors.text,
                 )
             stats["captions_formatted"] += 1
             pending_page_break = ends_br
@@ -2107,14 +2102,23 @@ def reformat_docx_stdlib(
             if not is_centered_or_right:
                 _set_p_jc(p, "left")
         elif not is_centered_or_right and not in_cover_sec and not is_title_style:
-            _set_p_jc(p, "both" if preset.body_align == "justify" else "left")
-            if not has_list:
-                pPr = p.find(_w("pPr"))
-                ind = pPr.find(_w("ind")) if pPr is not None else None
-                has_left_ind = ind is not None and int(ind.get(_w("left"), "0") or "0") > 0
-                if not has_left_ind:
-                    target_indent = 0.0 if is_non_indented_list_like(txt) else preset.first_line_indent_cm
-                    _set_p_first_line_indent(p, target_indent)
+            non_empty_runs = [
+                r for r in p.findall(_w("r"))
+                if "".join((t.text or "") for t in r.findall(_w("t"))).strip()
+            ]
+            is_all_mono_para = bool(non_empty_runs) and all(_is_mono_r(r) for r in non_empty_runs)
+            if is_all_mono_para:
+                _set_p_jc(p, "left")
+                _set_p_first_line_indent(p, 0.0)
+            else:
+                _set_p_jc(p, "both" if preset.body_align == "justify" else "left")
+                if not has_list:
+                    pPr = p.find(_w("pPr"))
+                    ind = pPr.find(_w("ind")) if pPr is not None else None
+                    has_left_ind = ind is not None and int(ind.get(_w("left"), "0") or "0") > 0
+                    if not has_left_ind:
+                        target_indent = 0.0 if is_non_indented_list_like(txt) else preset.first_line_indent_cm
+                        _set_p_first_line_indent(p, target_indent)
 
         if not in_cover_sec:
             _set_p_spacing(p, preset.line_spacing, after_pt=preset.space_after_pt)
@@ -2122,24 +2126,23 @@ def reformat_docx_stdlib(
         for r in p.findall(_w("r")):
             rPr = _get_or_add(r, _w("rPr"))
             if _is_mono_r(r):
-                _set_rpr_font(rPr, preset.font_mono, max(9.0, preset.body_size_pt - 2.0), color_hex=preset.colors.secondary)
+                _set_rpr_font(rPr, preset.font_mono, max(9.0, preset.body_size_pt - 2.0), color_hex=preset.colors.text)
             else:
                 rsz = _run_size_pt(r)
                 if is_title_style or in_cover_sec or (is_centered_or_right and rsz is not None and rsz >= 14.0):
                     mono_hex = (
-                        preset.colors.primary
-                        if (preset.monochrome and not is_grayscale_hex(_r_color_hex(r)))
+                        preset.colors.text
+                        if not is_grayscale_hex(_r_color_hex(r))
                         else None
                     )
                     _set_rpr_font(rPr, preset.font_heading, color_hex=mono_hex)
                 else:
                     _set_rpr_font(rPr, preset.font_body, preset.body_size_pt, color_hex=preset.colors.text)
-        if preset.monochrome:
-            if is_title_style:
-                pPr_t = p.find(_w("pPr"))
-                if pPr_t is not None:
-                    _remove_children(pPr_t, "pBdr")
-            _neutralize_el_colors_to_mono(p, border_hex=preset.colors.code_border, fill_hex=preset.colors.code_bg)
+        if is_title_style:
+            pPr_t = p.find(_w("pPr"))
+            if pPr_t is not None:
+                _remove_children(pPr_t, "pBdr")
+        _neutralize_el_colors_to_mono(p, border_hex=preset.colors.border, fill_hex=preset.colors.surface)
         stats["paragraphs_formatted"] += 1
         pending_page_break = ends_br
 
@@ -2158,12 +2161,11 @@ def reformat_docx_stdlib(
                 if not _is_mono_r(r):
                     mono_hex = (
                         preset.colors.text
-                        if (preset.monochrome and not is_grayscale_hex(_r_color_hex(r)))
+                        if not is_grayscale_hex(_r_color_hex(r))
                         else None
                     )
                     _set_rpr_font(_get_or_add(r, _w("rPr")), preset.font_body, color_hex=mono_hex)
-            if preset.monochrome:
-                _neutralize_el_colors_to_mono(tbl, border_hex=preset.colors.border, fill_hex=preset.colors.code_bg)
+            _neutralize_el_colors_to_mono(tbl, border_hex=preset.colors.border, fill_hex=preset.colors.surface)
             stats["layout_tables_preserved"] += 1
             continue
 

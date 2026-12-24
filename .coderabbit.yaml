@@ -63,7 +63,8 @@ reviews:
     - path: "references/**/*.md"
       instructions: >-
         Kiểm tra tính nhất quán thông số quy chuẩn Việt Nam (khổ A4, lề, font,
-        đánh số trang, Nghị định 30) so với scripts/report_presets.py.
+        bảng màu cơ bản 4 màu, sang trang mục lớn, đánh số trang, Nghị định 30)
+        so với scripts/report_presets.py.
 
 chat:
   auto_reply: true

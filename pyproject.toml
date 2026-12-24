@@ -1,10 +1,20 @@
 [project]
 name = "docx-report-formatter"
-version = "0.3.0"
-description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) theo chuẩn Việt Nam (vn-standard): bảo toàn nội dung gốc, tự sang trang mục lớn, chuẩn hóa TOC/TableofFigures, đánh số trang linh hoạt (La Mã tiền nội dung, vn-footer, Nghị định 30, luận văn), đơn sắc & xuất PDF, chạy song song AI Agent và AI bản web với động cơ dự phòng thuần Python."
+version = "0.4.0"
+description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) theo quy chuẩn Việt Nam (vn-standard): chỉ định dạng không sửa nội dung gốc, bảng màu cơ bản 4 màu (#000000, #808080, #F2F2F2, #FFFFFF, tự trung hòa màu nổi), tự sang trang mục lớn, chuẩn hóa TOC/TableofFigures & chú thích SEQ, đánh số trang linh hoạt (La Mã tiền nội dung, vn-footer, Nghị định 30, luận văn), kiểm tra cấu trúc & xuất PDF, chạy thống nhất trên AI Agent và AI bản web với động cơ dự phòng thuần Python."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
+keywords = [
+    "docx",
+    "microsoft-word",
+    "ooxml",
+    "docx-formatter",
+    "python-docx",
+    "vietnam-standards",
+    "agent-skills",
+    "antigravity-skill",
+]
 dependencies = [
     "python-docx>=1.1.0",
     "lxml>=5.0.0",

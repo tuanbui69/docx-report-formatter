@@ -3,8 +3,8 @@ reformat_report.py
 ==================
 Wrapper tương thích ngược trỏ sang format_docx.py.
 Sử dụng trực tiếp format_docx.py cho đầy đủ các tùy chọn mới (--inspect,
---font, --size, --margins, --indent, --section-page-break, --no-section-page-break,
---monochrome, --keep-hf, --no-header, --no-footer, --page-number-style,
+--font, --size, --margins, --indent, --h1-border, --section-page-break,
+--no-section-page-break, --keep-hf, --no-header, --no-footer, --page-number-style,
 --page-number-pos, --page-number-format, --frontmatter-roman, --no-frontmatter-roman,
 --page-start-section, --force-page-numbers, --engine, --pdf).
 """

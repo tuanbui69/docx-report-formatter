@@ -2,12 +2,13 @@
 test_formatter.py
 =================
 Kiểm thử toàn diện bộ định dạng tài liệu .docx (format_docx.py),
-động cơ dự phòng thuần Python (stdlib_fallback.py), ngắt trang mục lớn (<w:pageBreakBefore/>),
-chú thích SEQ & TableofFigures, đánh số trang & Header/Footer đa section (vn-footer, nd30, thesis,
-La Mã tiền nội dung cả khi không có trang bìa), bộ tạo file mẫu (examples/create_sample_report.py),
-cơ chế đóng gói & cài đặt đa nền tảng (package_skill.py, install_skill.py, package_gemini_web.py).
+động cơ dự phòng thuần Python (stdlib_fallback.py), bảng màu cơ bản 4 màu & trung hòa màu nổi,
+ngắt trang mục lớn (<w:pageBreakBefore/>), chú thích SEQ & TableofFigures, đánh số trang & Header/Footer
+đa section (vn-footer, nd30, thesis, La Mã tiền nội dung cả khi không có trang bìa), bộ tạo file mẫu
+(examples/create_sample_report.py), cơ chế đóng gói & cài đặt đa nền tảng (package_skill.py, install_skill.py, package_gemini_web.py).
 """
 
+from dataclasses import fields
 import json
 import os
 import shutil
@@ -298,7 +299,7 @@ class DocxFormatterTests(unittest.TestCase):
             margins=parse_margins("2.0"),
             align="left",
             h1_uppercase=False,
-            h1_border=False,
+            h1_border=True,
         )
         out_path = self.tmp_dir / "override_formatted.docx"
         stats = reformat_docx(
@@ -314,7 +315,9 @@ class DocxFormatterTests(unittest.TestCase):
         self.assertEqual(out_doc.sections[0].header.paragraphs[0].text, "Header Gốc Cần Giữ")
         h1_p = next(p for p in out_doc.paragraphs if p.style and p.style.name == "Heading 1")
         self.assertFalse(h1_p.text.isupper())
-        self.assertIsNone(h1_p._p.pPr.find(qn("w:pBdr")))
+        h1_bdr = h1_p._p.pPr.find(qn("w:pBdr"))
+        self.assertIsNotNone(h1_bdr)
+        self.assertEqual(h1_bdr.find(qn("w:bottom")).get(qn("w:color")).upper(), "000000")
         self.assertEqual(h1_p.runs[0].font.name, "Arial")
 
         # Kiểm tra --no-header xóa sạch header
@@ -451,6 +454,11 @@ class DocxFormatterTests(unittest.TestCase):
 
         detected = resolve_target_roots("detected", home_dir=fake_home)
         self.assertEqual(detected, [ag_root])
+        (fake_home / ".claude").mkdir(parents=True)
+        self.assertEqual(
+            resolve_target_roots("detected", home_dir=fake_home),
+            [ag_root, fake_home / ".claude" / "skills"],
+        )
         synced_dir = sync_skill_to_root(str(ROOT), ag_root)
         self.assertFalse((synced_dir / "examples").exists())
         self.assertFalse((synced_dir / "build_report.py").exists())
@@ -588,7 +596,7 @@ class DocxFormatterTests(unittest.TestCase):
         p_neg = next(p for p in doc_neg.paragraphs if "Khoa Công nghệ thông tin" in p.text)
         self.assertIsNone(p_neg._p.pPr.find(qn("w:framePr")))
 
-    def test_monochrome_mode_removes_flashy_colors_both_engines(self) -> None:
+    def test_default_monochrome_removes_flashy_colors_both_engines(self) -> None:
         raw_path = self.tmp_dir / "colorful_raw.docx"
         doc = docx.Document()
         sec0 = doc.sections[0]
@@ -647,18 +655,27 @@ class DocxFormatterTests(unittest.TestCase):
 
         doc.save(str(raw_path))
 
-        mono_preset = apply_preset_overrides(get_preset("vn-standard"), monochrome=True)
-        self.assertTrue(mono_preset.monochrome)
-        self.assertFalse(mono_preset.h1_bottom_border)
-        self.assertFalse(mono_preset.table_stripe)
+        default_preset = get_preset("vn-standard")
+        self.assertFalse(default_preset.h1_bottom_border)
+        self.assertFalse(hasattr(default_preset, "table_stripe"))
+        self.assertEqual(
+            {f.name: getattr(default_preset.colors, f.name) for f in fields(default_preset.colors)},
+            {
+                "text": "000000",
+                "border": "808080",
+                "surface": "F2F2F2",
+                "background": "FFFFFF",
+            },
+        )
+        self.assertEqual(default_preset.resolved_page_number_color(), "000000")
 
         for eng in ("python-docx", "stdlib"):
             out_path = self.tmp_dir / f"mono_{eng}.docx"
-            stats = reformat_docx(str(raw_path), str(out_path), preset_obj=mono_preset, engine=eng)
+            stats = reformat_docx(str(raw_path), str(out_path), preset_name="vn-standard", engine=eng)
             self.assertTrue(stats["audit"]["passed"], f"{eng} audit failed: {stats['audit']['issues']}")
 
             out_doc = docx.Document(str(out_path))
-            # Kiểm tra toàn bộ mã màu w:color và w:fill trong document.xml đều thuộc thang xám
+            # Kiểm tra toàn bộ mã màu w:color và w:fill trong document.xml đều thuộc bảng màu cơ bản
             body_xml = out_doc.element.body
             for c_el in body_xml.findall(".//" + qn("w:color")):
                 self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))), f"{eng} chromatic w:color={c_el.get(qn('w:val'))}")
@@ -668,18 +685,28 @@ class DocxFormatterTests(unittest.TestCase):
                 for side in bdr_el:
                     self.assertTrue(is_grayscale_hex(side.get(qn("w:color"))), f"{eng} chromatic border={side.get(qn('w:color'))}")
 
-            # Heading 1 không có kẻ dưới, bảng dùng nền tiêu đề #F2F2F2 và không kẻ sọc
+            # Kiểm tra chuẩn hóa đúng từng vai trò màu cơ bản (000000 / 808080 / F2F2F2 / FFFFFF)
+            pg_top = out_doc.sections[0]._sectPr.find(qn("w:pgBorders")).find(qn("w:top"))
+            self.assertEqual(pg_top.get(qn("w:color")).upper(), "000000")
+            p_code_out = next(p for p in out_doc.paragraphs if "py -3 format_docx.py" in p.text)
+            self.assertEqual(p_code_out._p.pPr.find(qn("w:pBdr")).find(qn("w:left")).get(qn("w:color")).upper(), "808080")
+            self.assertEqual(p_code_out._p.pPr.find(qn("w:shd")).get(qn("w:fill")).upper(), "F2F2F2")
+
+            # Heading 1 mặc định không có kẻ dưới, chữ #000000; bảng viền #808080, nền tiêu đề #F2F2F2 và dòng dữ liệu #FFFFFF
             h1_p = next(p for p in out_doc.paragraphs if "TỔNG QUAN" in p.text)
             self.assertIsNone(h1_p._p.pPr.find(qn("w:pBdr")))
+            self.assertEqual(h1_p.runs[0]._r.rPr.find(qn("w:color")).get(qn("w:val")).upper(), "000000")
+            tbl_top = out_doc.tables[0]._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:top"))
+            self.assertEqual(tbl_top.get(qn("w:color")).upper(), "808080")
             hdr_shd = out_doc.tables[0].cell(0, 0)._tc.tcPr.find(qn("w:shd"))
             row1_shd = out_doc.tables[0].cell(1, 0)._tc.tcPr.find(qn("w:shd"))
             self.assertEqual(hdr_shd.get(qn("w:fill")).upper(), "F2F2F2")
             self.assertEqual(row1_shd.get(qn("w:fill")).upper(), "FFFFFF")
 
-        # Kiểm tra cờ CLI --monochrome
+        # Kiểm tra CLI mặc định dùng bảng màu cơ bản và cờ --h1-border vẽ đường kẻ màu #000000
         cli_out = self.tmp_dir / "mono_cli.docx"
         subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "format_docx.py"), str(raw_path), "-o", str(cli_out), "--monochrome"],
+            [sys.executable, str(SCRIPTS_DIR / "format_docx.py"), str(raw_path), "-o", str(cli_out), "--h1-border"],
             capture_output=True,
             text=True,
             check=True,
@@ -687,6 +714,10 @@ class DocxFormatterTests(unittest.TestCase):
         cli_doc = docx.Document(str(cli_out))
         for c_el in cli_doc.element.body.findall(".//" + qn("w:color")):
             self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))))
+        cli_h1 = next(p for p in cli_doc.paragraphs if "TỔNG QUAN" in p.text)
+        cli_h1_bdr = cli_h1._p.pPr.find(qn("w:pBdr"))
+        self.assertIsNotNone(cli_h1_bdr)
+        self.assertEqual(cli_h1_bdr.find(qn("w:bottom")).get(qn("w:color")).upper(), "000000")
 
     def test_page_numbering_starts_from_content_section_without_header_footer_labels(self) -> None:
         raw_path = self.tmp_dir / "frontmatter_content.docx"
@@ -727,7 +758,7 @@ class DocxFormatterTests(unittest.TestCase):
         stats = reformat_docx(
             str(raw_path),
             str(out_path),
-            preset_obj=apply_preset_overrides(get_preset("vn-standard"), monochrome=True),
+            preset_name="vn-standard",
             no_header=True,
             footer_left="",
         )
@@ -764,7 +795,7 @@ class DocxFormatterTests(unittest.TestCase):
         reformat_docx(
             str(out_path),
             str(out_no_fm),
-            preset_obj=apply_preset_overrides(get_preset("vn-standard"), frontmatter_roman=False, monochrome=True),
+            preset_obj=apply_preset_overrides(get_preset("vn-standard"), frontmatter_roman=False),
             no_header=True,
             footer_left="",
         )
@@ -921,11 +952,18 @@ class DocxFormatterTests(unittest.TestCase):
             out_prose = next((p for p in d1.paragraphs if p.text == prose_orig), None)
             self.assertIsNotNone(out_prose, f"{eng}: prose text altered")
 
-            # Header/Footer có sẵn giữ nguyên chữ gốc ở header_mode="auto"
+            # Header/Footer có sẵn giữ nguyên chữ gốc ở header_mode="auto" và trung hòa màu nổi sang thang xám
             hdr_txt = "".join(p.text for p in d1.sections[1].header.paragraphs)
             ftr_txt = "".join(p.text for p in d1.sections[1].footer.paragraphs)
             self.assertEqual(hdr_txt, custom_hdr_text, f"{eng}: existing header modified")
             self.assertEqual(ftr_txt, custom_ftr_text, f"{eng}: existing footer modified")
+            for part_el in (d1.sections[1].header._element, d1.sections[1].footer._element):
+                for c_el in part_el.findall(".//" + qn("w:color")):
+                    self.assertEqual(
+                        c_el.get(qn("w:val")).upper(),
+                        "000000",
+                        f"{eng}: custom HF color should neutralize to 000000, got {c_el.get(qn('w:val'))}",
+                    )
 
             # File Header trống không bị chèn Heading 1 vào Header
             out2 = self.tmp_dir / f"preserved_empty_hf_{eng}.docx"
@@ -1107,7 +1145,7 @@ class DocxFormatterTests(unittest.TestCase):
                 cur_st = cur_st.base_style
             self.assertEqual(eff_tof_ascii, "Times New Roman")
 
-            # Toàn bộ màu sắc trong bản chuẩn đơn sắc đều thuộc thang xám
+            # Toàn bộ màu sắc sau chuẩn hóa theo bảng màu cơ bản đều thuộc thang xám
             for c_el in d_vn.element.body.findall(".//" + qn("w:color")):
                 self.assertTrue(is_grayscale_hex(c_el.get(qn("w:val"))))
             for shd_el in d_vn.element.body.findall(".//" + qn("w:shd")):

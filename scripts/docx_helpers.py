@@ -62,7 +62,7 @@ def cm_to_dxa(cm_val: float) -> int:
 
 
 def hex_to_rgb(hex_color: str) -> RGBColor:
-    """Chuyển chuỗi Hex (VD '002060' hoặc '#002060') sang RGBColor."""
+    """Chuyển chuỗi Hex (VD '000000' hoặc '#000000') sang RGBColor."""
     clean = hex_color.strip().lstrip("#")
     if len(clean) != 6:
         raise ValueError(f"Mã màu hex không hợp lệ: {hex_color}")
@@ -277,7 +277,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
         size_pt=preset.h1_size_pt,
         bold=preset.h1_bold,
         italic=False,
-        color_hex=preset.colors.primary,
+        color_hex=preset.colors.text,
         all_caps=preset.h1_uppercase,
     )
     h1_pf = h1.paragraph_format
@@ -299,7 +299,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
         size_pt=preset.h2_size_pt,
         bold=preset.h2_bold,
         italic=False,
-        color_hex=preset.colors.secondary,
+        color_hex=preset.colors.text,
     )
     h2_pf = h2.paragraph_format
     h2_pf.space_before = Pt(preset.h2_space_before_pt)
@@ -317,7 +317,7 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
         size_pt=preset.h3_size_pt,
         bold=preset.h3_bold,
         italic=preset.h3_italic,
-        color_hex=preset.colors.tertiary,
+        color_hex=preset.colors.text,
     )
     h3_pf = h3.paragraph_format
     h3_pf.space_before = Pt(preset.h3_space_before_pt)
@@ -375,21 +375,20 @@ def configure_document_styles(doc: docx.Document, preset: ReportPreset) -> None:
         tof_pf.space_after = Pt(preset.space_after_pt)
         tof_pf.line_spacing = preset.line_spacing
 
-    if preset.monochrome:
-        for st in doc.styles:
-            if st.type != WD_STYLE_TYPE.PARAGRAPH:
-                continue
-            sname = (st.name or "").strip().lower()
-            if sname in ("title", "subtitle", "tiêu đề", "phụ đề"):
-                set_style_font(st, preset.font_heading, color_hex=preset.colors.primary)
-                if sname in ("title", "tiêu đề"):
-                    st_pPr = st.element.find(qn("w:pPr"))
-                    if st_pPr is not None:
-                        remove_xml_child(st_pPr, "pBdr")
+    for st in doc.styles:
+        if st.type != WD_STYLE_TYPE.PARAGRAPH:
+            continue
+        sname = (st.name or "").strip().lower()
+        if sname in ("title", "subtitle", "tiêu đề", "phụ đề"):
+            set_style_font(st, preset.font_heading, color_hex=preset.colors.text)
+            if sname in ("title", "tiêu đề"):
+                st_pPr = st.element.find(qn("w:pPr"))
+                if st_pPr is not None:
+                    remove_xml_child(st_pPr, "pBdr")
 
 
-def neutralize_element_colors_to_mono(el, border_hex: str = "1F1F1F", fill_hex: str = "F7F7F7") -> None:
-    """Chuyển các màu sắc nổi (viền trang/đoạn/bảng, nền tô) trong phần tử XML sang thang đơn sắc."""
+def neutralize_element_colors_to_mono(el, border_hex: str = "000000", fill_hex: str = "F2F2F2") -> None:
+    """Trung hòa các màu sắc nổi (viền trang/đoạn/bảng, nền tô) trong phần tử XML về bảng màu cơ bản (giữ nguyên sắc đen/xám có sẵn)."""
     for tag in ("pgBorders", "pBdr", "tblBorders", "tcBorders"):
         for bdr in ([el] if el.tag == qn(f"w:{tag}") else el.findall(".//" + qn(f"w:{tag}"))):
             for child in list(bdr):
@@ -514,7 +513,7 @@ def add_field(
     size_pt: float,
     italic: bool = False,
     bold: bool = False,
-    color_hex: str = "595959",
+    color_hex: str = "000000",
     placeholder: str = "1",
 ) -> None:
     """Chèn mã trường động Word (PAGE, NUMPAGES, SECTIONPAGES...)."""
@@ -630,8 +629,8 @@ def sync_existing_header_footer_fonts(
         for p in hf_part.paragraphs:
             for r in p.runs:
                 mono_hex = (
-                    preset.colors.muted
-                    if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                    preset.colors.text
+                    if not is_grayscale_hex(run_effective_color_hex(r))
                     else None
                 )
                 set_run_font(r, preset.font_body, color_hex=mono_hex)
@@ -641,13 +640,16 @@ def sync_existing_header_footer_fonts(
                     for cp in cell.paragraphs:
                         for r in cp.runs:
                             mono_hex = (
-                                preset.colors.muted
-                                if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                                preset.colors.text
+                                if not is_grayscale_hex(run_effective_color_hex(r))
                                 else None
                             )
                             set_run_font(r, preset.font_body, color_hex=mono_hex)
-        if preset.monochrome:
-            neutralize_element_colors_to_mono(hf_part._element, border_hex=preset.colors.border)
+        neutralize_element_colors_to_mono(
+            hf_part._element,
+            border_hex=preset.colors.border,
+            fill_hex=preset.colors.surface,
+        )
 
 
 def _reset_hf_tab_stops(
@@ -750,13 +752,13 @@ def _populate_hf_line(
     show_total_pages: bool,
 ) -> None:
     """Điền nội dung văn bản (trái/phải) và/hoặc số trang (trái/giữa/phải) vào một dòng Header/Footer."""
-    color_muted = preset.colors.muted
+    color_text = preset.colors.text
     has_left_txt = bool(left_text)
     has_right_txt = bool(right_text)
 
     def _add_label_text(txt: str) -> None:
         r = paragraph.add_run(txt)
-        set_run_font(r, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_muted)
+        set_run_font(r, preset.font_body, preset.hf_size_pt, italic=True, color_hex=color_text)
 
     if not has_left_txt and not has_right_txt and pn_slot is not None:
         _reset_hf_tab_stops(paragraph, printable_cm, include_center=False, include_right=False)
@@ -938,7 +940,7 @@ def set_cell_width_dxa(cell, width_dxa: int) -> None:
 
 def set_table_borders(
     table,
-    color_hex: str = "A6B1C2",
+    color_hex: str = "808080",
     sz: str = "4",
     val: str = "single",
     inside_v: bool = True,
@@ -1131,11 +1133,9 @@ def format_data_table(
             set_cell_margins(cell, top=90, bottom=90, left=120, right=120)
 
             if is_hdr:
-                set_cell_background(cell, preset.colors.table_header_bg)
-            elif preset.table_stripe and r_idx % 2 == 1:
-                set_cell_background(cell, preset.colors.table_stripe_bg)
+                set_cell_background(cell, preset.colors.surface)
             else:
-                set_cell_background(cell, "FFFFFF")
+                set_cell_background(cell, preset.colors.background)
 
             cell_text = cell.text.strip()
             is_short_index = c_idx == 0 and len(cell_text) <= 6 and (
@@ -1167,17 +1167,16 @@ def format_data_table(
                             run,
                             preset.font_mono,
                             size_pt=max(8.5, preset.table_font_size_pt - 1.0),
-                            color_hex=preset.colors.secondary,
+                            color_hex=preset.colors.text,
                         )
                         continue
-                    fg = preset.colors.table_header_fg if is_hdr else preset.colors.text
                     bold_val = preset.table_header_bold if is_hdr else run.bold
                     set_run_font(
                         run,
                         preset.font_body,
                         size_pt=preset.table_font_size_pt,
                         bold=bold_val,
-                        color_hex=fg,
+                        color_hex=preset.colors.text,
                     )
 
 

@@ -2,13 +2,13 @@
 report_presets.py
 =================
 Định nghĩa bộ quy chuẩn duy nhất (vn-standard) định dạng báo cáo Microsoft Word (.docx),
-bảng màu Navy / đơn sắc (--monochrome), mẫu đánh số trang (vn-footer, nd30, thesis),
-nhận diện trang bìa/mục lớn/ngắt trang (<w:pageBreakBefore/>) và lập kế hoạch Header/Footer
-đa section (compute_section_page_plans).
+bảng màu cơ bản 4 màu (#000000, #808080, #F2F2F2, #FFFFFF), mẫu đánh số trang
+(vn-footer, nd30, thesis), nhận diện trang bìa/mục lớn/ngắt trang (<w:pageBreakBefore/>) và
+lập kế hoạch Header/Footer đa section (compute_section_page_plans).
 
 Quy chuẩn mặc định:
 - vn-standard : Chuẩn báo cáo kỹ thuật / đồ án / chuyên đề tại Việt Nam
-                (A4, lề 2-2-3-2 cm, Times New Roman 13pt, thụt đầu dòng 1.0 cm, bảng màu Navy #002060).
+                (A4, lề 2-2-3-2 cm, Times New Roman 13pt, thụt đầu dòng 1.0 cm, bảng màu cơ bản #000000).
 """
 
 import re
@@ -34,35 +34,22 @@ PAGE_NUMBER_FORMATS: Tuple[str, ...] = (
     "dash",
 )
 
-# (pos, format, size_pt, italic, use_muted, frontmatter_roman)
-PAGE_NUMBER_STYLE_DEFAULTS: Dict[str, Tuple[str, str, float, bool, bool, bool]] = {
-    "vn-footer": ("footer-center", "number", 10.0, True, True, True),
-    "nd30": ("header-center", "number", 13.0, False, False, False),
-    "thesis": ("footer-center", "number", 12.0, False, False, True),
+# (pos, format, size_pt, italic, frontmatter_roman)
+PAGE_NUMBER_STYLE_DEFAULTS: Dict[str, Tuple[str, str, float, bool, bool]] = {
+    "vn-footer": ("footer-center", "number", 10.0, True, True),
+    "nd30": ("header-center", "number", 13.0, False, False),
+    "thesis": ("footer-center", "number", 12.0, False, True),
 }
 
 
 @dataclass(frozen=True)
 class ColorPalette:
-    """Bảng màu dùng cho tiêu đề, nội dung và bảng biểu."""
+    """Bảng màu cơ bản (4 màu) dùng cho chữ, đường viền và nền bảng/tô."""
 
-    primary: str      # Màu chủ đạo (tiêu đề chính)
-    secondary: str    # Màu phụ (Heading 2, đường kẻ)
-    tertiary: str     # Màu Heading 3
-    text: str         # Màu chữ nội dung chính
-    muted: str        # Màu ghi chú, header/footer, caption phụ
-    border: str       # Màu viền bảng
-    table_header_bg: str
-    table_header_fg: str
-    table_stripe_bg: str
-    code_bg: str
-    code_border: str
-    callout_note_bg: str
-    callout_note_border: str
-    callout_warn_bg: str
-    callout_warn_border: str
-    callout_tip_bg: str
-    callout_tip_border: str
+    text: str        # Màu chữ toàn tài liệu, kẻ dưới H1 và khung viền trang bìa (#000000)
+    border: str      # Màu viền bảng, kẻ dưới Header và viền trung hòa (#808080)
+    surface: str     # Màu nền hàng tiêu đề bảng và nền shading khi trung hòa (#F2F2F2)
+    background: str  # Màu nền các dòng dữ liệu bảng (#FFFFFF)
 
 
 @dataclass(frozen=True)
@@ -98,7 +85,7 @@ class ReportPreset:
     h1_size_pt: float = 15.0
     h1_bold: bool = True
     h1_uppercase: bool = True
-    h1_bottom_border: bool = True
+    h1_bottom_border: bool = False
     h1_space_before_pt: float = 14.0
     h1_space_after_pt: float = 6.0
     section_page_break: bool = True
@@ -117,7 +104,6 @@ class ReportPreset:
     # Bảng & Chú thích
     table_font_size_pt: float = 11.5
     table_header_bold: bool = True
-    table_stripe: bool = True
     caption_size_pt: float = 11.5
     caption_italic: bool = True
 
@@ -130,13 +116,11 @@ class ReportPreset:
     page_number_label: str = "Trang"
     page_number_size_pt: float = 10.0
     page_number_italic: bool = True
-    page_number_use_muted: bool = True
     frontmatter_roman: bool = True
     page_start_section: Optional[int] = None
     page_number_explicit: bool = False
-    monochrome: bool = False
 
-    colors: ColorPalette = field(default_factory=lambda: VN_COLORS)
+    colors: ColorPalette = field(default_factory=lambda: BASIC_COLORS)
 
     @property
     def printable_width_cm(self) -> float:
@@ -149,48 +133,15 @@ class ReportPreset:
         return round(max(4.0, page_w - self.margin_left_cm - self.margin_right_cm), 2)
 
     def resolved_page_number_color(self) -> str:
-        """Trả về mã màu chuẩn cho số trang dựa trên style và chế độ monochrome."""
-        return self.colors.muted if self.page_number_use_muted else self.colors.text
+        """Trả về mã màu chuẩn cho số trang."""
+        return self.colors.text
 
 
-VN_COLORS = ColorPalette(
-    primary="002060",       # Xanh Navy đậm
-    secondary="1F497D",     # Xanh lam trầm
-    tertiary="2E5A88",      # Xanh lam vừa
-    text="1F1F1F",          # Đen than tự nhiên
-    muted="595959",         # Xám trầm
-    border="A6B1C2",        # Xám xanh thanh mảnh
-    table_header_bg="E8EEF5",
-    table_header_fg="002060",
-    table_stripe_bg="F8FAFC",
-    code_bg="F5F7FA",
-    code_border="D0D7DE",
-    callout_note_bg="EFF6FF",
-    callout_note_border="1F497D",
-    callout_warn_bg="FFF7ED",
-    callout_warn_border="C2410C",
-    callout_tip_bg="F0FDF4",
-    callout_tip_border="15803D",
-)
-
-MONO_COLORS = ColorPalette(
-    primary="1F1F1F",       # Đen than chuẩn mực (không màu mè)
-    secondary="1F1F1F",
-    tertiary="1F1F1F",
-    text="1F1F1F",
-    muted="595959",
-    border="8C8C8C",
-    table_header_bg="F2F2F2",
-    table_header_fg="1F1F1F",
-    table_stripe_bg="FFFFFF",
-    code_bg="F7F7F7",
-    code_border="CCCCCC",
-    callout_note_bg="F7F7F7",
-    callout_note_border="8C8C8C",
-    callout_warn_bg="F7F7F7",
-    callout_warn_border="8C8C8C",
-    callout_tip_bg="F7F7F7",
-    callout_tip_border="8C8C8C",
+BASIC_COLORS = ColorPalette(
+    text="000000",        # Đen thuần (toàn bộ chữ, đường kẻ H1, viền trang bìa)
+    border="808080",      # Xám cơ bản (viền bảng, kẻ dưới Header, viền trung hòa)
+    surface="F2F2F2",     # Xám nhạt (nền tiêu đề bảng, nền shading trung hòa)
+    background="FFFFFF",  # Trắng (nền dòng dữ liệu bảng)
 )
 
 PRESETS: Dict[str, ReportPreset] = {
@@ -215,14 +166,14 @@ PRESETS: Dict[str, ReportPreset] = {
         h1_size_pt=15.0,
         h1_bold=True,
         h1_uppercase=True,
-        h1_bottom_border=True,
+        h1_bottom_border=False,
         h2_size_pt=13.5,
         h3_size_pt=13.0,
         table_font_size_pt=11.5,
         caption_size_pt=11.5,
         cover_style="classic_border",
         page_number_label="Trang",
-        colors=VN_COLORS,
+        colors=BASIC_COLORS,
     ),
 }
 
@@ -281,7 +232,6 @@ def apply_preset_overrides(
     h1_uppercase: Optional[bool] = None,
     h1_border: Optional[bool] = None,
     section_page_break: Optional[bool] = None,
-    monochrome: Optional[bool] = None,
     page_number_style: Optional[str] = None,
     page_number_pos: Optional[str] = None,
     page_number_format: Optional[str] = None,
@@ -347,17 +297,6 @@ def apply_preset_overrides(
     if h1_uppercase is not None:
         updates["h1_uppercase"] = h1_uppercase
 
-    if monochrome is True:
-        updates["monochrome"] = True
-        updates["colors"] = MONO_COLORS
-        updates["table_stripe"] = False
-        if h1_border is None:
-            updates["h1_bottom_border"] = False
-    elif monochrome is False:
-        updates["monochrome"] = False
-        updates["colors"] = VN_COLORS
-        updates["table_stripe"] = True
-
     if h1_border is not None:
         updates["h1_bottom_border"] = h1_border
 
@@ -370,13 +309,12 @@ def apply_preset_overrides(
         if norm_style not in PAGE_NUMBER_STYLE_DEFAULTS:
             valid = ", ".join(PAGE_NUMBER_STYLES)
             raise ValueError(f"Style đánh số trang không hợp lệ: '{page_number_style}'. Chọn: {valid}")
-        s_pos, s_fmt, s_size, s_italic, s_muted, s_roman = PAGE_NUMBER_STYLE_DEFAULTS[norm_style]
+        s_pos, s_fmt, s_size, s_italic, s_roman = PAGE_NUMBER_STYLE_DEFAULTS[norm_style]
         updates["page_number_style"] = norm_style
         updates["page_number_pos"] = s_pos
         updates["page_number_format"] = s_fmt
         updates["page_number_size_pt"] = s_size
         updates["page_number_italic"] = s_italic
-        updates["page_number_use_muted"] = s_muted
         updates["frontmatter_roman"] = s_roman
         pn_explicit = True
 

@@ -8,7 +8,7 @@ theo nguyên tắc chỉ định dạng, không sửa đổi nội dung văn b�
 - Tự động nhận diện và gắn Style Heading 1/2/3 (<w:caps/>, tự tạo Style nếu file gốc thiếu),
   chuẩn hóa TOC 1–3, TableofFigures & chú thích SEQ, tự động sang trang mục lớn (--section-page-break)
 - Bảo vệ trang bìa (Title/Subtitle, khung viền offsetFrom='page', neo ngày tháng cuối bìa) và danh sách
-- Hỗ trợ bảng màu học thuật Navy (#002060) hoặc chế độ đơn sắc (--monochrome)
+- Bảng màu cơ bản 4 màu (#000000, #808080, #F2F2F2, #FFFFFF), tự trung hòa màu nổi về bảng màu cơ bản
 - Chuẩn hóa bảng dữ liệu khớp bề rộng vùng in của từng section (tblHeader, cantSplit)
 - Co giãn ảnh tràn lề giữ tỷ lệ, tách ngắt dòng mềm (\\n / <w:br/>) trong đoạn căn đều
 - Giữ nguyên Header/Footer tùy chỉnh có sẵn; mặc định đánh số La Mã tiền nội dung & Ả Rập nội dung
@@ -663,11 +663,10 @@ def reformat_docx(
     default_printable = sec_printable_widths[-1] if sec_printable_widths else preset.printable_width_cm
     configure_document_styles(doc, preset)
     enable_update_fields_on_open(doc)
-    if preset.monochrome:
-        for sec in doc.sections:
-            pg_bdr_el = sec._sectPr.find(qn("w:pgBorders"))
-            if pg_bdr_el is not None:
-                neutralize_element_colors_to_mono(pg_bdr_el, border_hex=preset.colors.primary)
+    for sec in doc.sections:
+        pg_bdr_el = sec._sectPr.find(qn("w:pgBorders"))
+        if pg_bdr_el is not None:
+            neutralize_element_colors_to_mono(pg_bdr_el, border_hex=preset.colors.text)
 
     stats: Dict[str, Any] = {
         "input": in_abs,
@@ -927,19 +926,19 @@ def reformat_docx(
                         preset.font_heading,
                         preset.h1_size_pt,
                         bold=preset.h1_bold,
-                        color_hex=preset.colors.primary,
+                        color_hex=preset.colors.text,
                         all_caps=preset.h1_uppercase,
                     )
                 if preset.h1_bottom_border and p.alignment != WD_ALIGN_PARAGRAPH.CENTER:
-                    set_paragraph_bottom_border(p, preset.colors.secondary, sz="6", space="4")
+                    set_paragraph_bottom_border(p, preset.colors.text, sz="6", space="4")
                 else:
                     remove_paragraph_bottom_border(p)
             elif h_level == 2:
                 for r in p.runs:
-                    set_run_font(r, preset.font_heading, preset.h2_size_pt, bold=preset.h2_bold, color_hex=preset.colors.secondary)
+                    set_run_font(r, preset.font_heading, preset.h2_size_pt, bold=preset.h2_bold, color_hex=preset.colors.text)
             else:
                 for r in p.runs:
-                    set_run_font(r, preset.font_heading, preset.h3_size_pt, bold=preset.h3_bold, italic=preset.h3_italic, color_hex=preset.colors.tertiary)
+                    set_run_font(r, preset.font_heading, preset.h3_size_pt, bold=preset.h3_bold, italic=preset.h3_italic, color_hex=preset.colors.text)
             stats["headings_formatted"] += 1
             pending_page_break = ends_br
             continue
@@ -963,7 +962,7 @@ def reformat_docx(
                     preset.font_body,
                     preset.caption_size_pt,
                     italic=preset.caption_italic,
-                    color_hex=preset.colors.muted,
+                    color_hex=preset.colors.text,
                 )
             stats["captions_formatted"] += 1
             pending_page_break = ends_br
@@ -1003,16 +1002,22 @@ def reformat_docx(
             if not is_centered_or_right:
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         elif not is_centered_or_right and not in_cover_sec and not is_title_style:
-            p.alignment = (
-                WD_ALIGN_PARAGRAPH.JUSTIFY
-                if preset.body_align == "justify"
-                else WD_ALIGN_PARAGRAPH.LEFT
-            )
-            if not is_list_para and (p.paragraph_format.left_indent or 0) == 0:
-                if is_non_indented_list_like(text):
-                    p.paragraph_format.first_line_indent = Cm(0)
-                else:
-                    p.paragraph_format.first_line_indent = Cm(preset.first_line_indent_cm)
+            non_empty_runs = [r for r in p.runs if r.text.strip()]
+            is_all_mono_para = bool(non_empty_runs) and all(_is_mono_run(r) for r in non_empty_runs)
+            if is_all_mono_para:
+                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                p.paragraph_format.first_line_indent = Cm(0)
+            else:
+                p.alignment = (
+                    WD_ALIGN_PARAGRAPH.JUSTIFY
+                    if preset.body_align == "justify"
+                    else WD_ALIGN_PARAGRAPH.LEFT
+                )
+                if not is_list_para and (p.paragraph_format.left_indent or 0) == 0:
+                    if is_non_indented_list_like(text):
+                        p.paragraph_format.first_line_indent = Cm(0)
+                    else:
+                        p.paragraph_format.first_line_indent = Cm(preset.first_line_indent_cm)
 
         if not in_cover_sec:
             p.paragraph_format.line_spacing = preset.line_spacing
@@ -1021,24 +1026,23 @@ def reformat_docx(
 
         for r in p.runs:
             if _is_mono_run(r):
-                set_run_font(r, preset.font_mono, max(9.0, preset.body_size_pt - 2.0), color_hex=preset.colors.secondary)
+                set_run_font(r, preset.font_mono, max(9.0, preset.body_size_pt - 2.0), color_hex=preset.colors.text)
             elif is_title_style or in_cover_sec or (is_centered_or_right and r.font.size and r.font.size >= Pt(14)):
                 mono_hex = (
-                    preset.colors.primary
-                    if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                    preset.colors.text
+                    if not is_grayscale_hex(run_effective_color_hex(r))
                     else None
                 )
                 set_run_font(r, preset.font_heading, color_hex=mono_hex)
             else:
                 set_run_font(r, preset.font_body, preset.body_size_pt, color_hex=preset.colors.text)
-        if preset.monochrome:
-            if is_title_style:
-                remove_paragraph_bottom_border(p)
-            neutralize_element_colors_to_mono(
-                p._p,
-                border_hex=preset.colors.code_border,
-                fill_hex=preset.colors.code_bg,
-            )
+        if is_title_style:
+            remove_paragraph_bottom_border(p)
+        neutralize_element_colors_to_mono(
+            p._p,
+            border_hex=preset.colors.border,
+            fill_hex=preset.colors.surface,
+        )
         stats["paragraphs_formatted"] += 1
         pending_page_break = ends_br
 
@@ -1060,16 +1064,15 @@ def reformat_docx(
                             if not _is_mono_run(r):
                                 mono_hex = (
                                     preset.colors.text
-                                    if (preset.monochrome and not is_grayscale_hex(run_effective_color_hex(r)))
+                                    if not is_grayscale_hex(run_effective_color_hex(r))
                                     else None
                                 )
                                 set_run_font(r, preset.font_body, color_hex=mono_hex)
-            if preset.monochrome:
-                neutralize_element_colors_to_mono(
-                    tbl._tbl,
-                    border_hex=preset.colors.border,
-                    fill_hex=preset.colors.code_bg,
-                )
+            neutralize_element_colors_to_mono(
+                tbl._tbl,
+                border_hex=preset.colors.border,
+                fill_hex=preset.colors.surface,
+            )
             stats["layout_tables_preserved"] += 1
             continue
 
@@ -1311,7 +1314,7 @@ def inspect_pdf_summary(pdf_path: str) -> Optional[Dict[str, Any]]:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Phân tích và chuẩn hóa định dạng tài liệu Microsoft Word (.docx) có sẵn."
+        description="Phân tích cấu trúc, chuẩn hóa định dạng tài liệu Microsoft Word (.docx) có sẵn theo chuẩn Việt Nam (vn-standard) và kiểm tra lỗi tự động."
     )
     parser.add_argument("input", help="Đường dẫn file .docx cần kiểm tra hoặc định dạng")
     parser.add_argument("-o", "--output", default=None, help="Đường dẫn file .docx đầu ra (mặc định <ten>_formatted.docx)")
@@ -1338,8 +1341,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     h1_case_grp.add_argument("--no-h1-uppercase", dest="h1_uppercase", action="store_false", help="Không ép Heading 1 viết HOA")
 
     h1_bdr_grp = parser.add_mutually_exclusive_group()
-    h1_bdr_grp.add_argument("--h1-border", dest="h1_border", action="store_true", default=None, help="Bật đường kẻ dưới Heading 1")
-    h1_bdr_grp.add_argument("--no-h1-border", dest="h1_border", action="store_false", help="Tắt đường kẻ dưới Heading 1")
+    h1_bdr_grp.add_argument("--h1-border", dest="h1_border", action="store_true", default=None, help="Bật đường kẻ dưới Heading 1 (mặc định tắt)")
+    h1_bdr_grp.add_argument("--no-h1-border", dest="h1_border", action="store_false", help="Tắt đường kẻ dưới Heading 1 (mặc định)")
 
     sec_pb_grp = parser.add_mutually_exclusive_group()
     sec_pb_grp.add_argument(
@@ -1354,14 +1357,6 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         dest="section_page_break",
         action="store_false",
         help="Không tự động ngắt trang trước mục lớn tiếp theo",
-    )
-
-    parser.add_argument(
-        "--monochrome",
-        dest="monochrome",
-        action="store_true",
-        default=None,
-        help="Dùng bảng màu đen trắng / đơn sắc trung tính (không màu mè)",
     )
 
     # Kiểm soát Header / Footer
@@ -1442,7 +1437,6 @@ def main(argv: Optional[List[str]] = None) -> None:
         h1_uppercase=args.h1_uppercase,
         h1_border=args.h1_border,
         section_page_break=args.section_page_break,
-        monochrome=args.monochrome,
         page_number_style=args.page_number_style,
         page_number_pos=args.page_number_pos,
         page_number_format=args.page_number_format,
