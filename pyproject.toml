@@ -1,7 +1,11 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "docx-report-formatter"
-version = "0.4.0"
-description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) theo quy chuẩn Việt Nam (vn-standard): chỉ định dạng không sửa nội dung gốc, bảng màu cơ bản 4 màu (#000000, #808080, #F2F2F2, #FFFFFF, tự trung hòa màu nổi), tự sang trang mục lớn, chuẩn hóa TOC/TableofFigures & chú thích SEQ, đánh số trang linh hoạt (La Mã tiền nội dung, vn-footer, Nghị định 30, luận văn), kiểm tra cấu trúc & xuất PDF, chạy thống nhất trên AI Agent và AI bản web với động cơ dự phòng thuần Python."
+version = "1.0.0"
+description = "Skill và bộ công cụ Python chuẩn hóa định dạng tài liệu Word (.docx) theo quy chuẩn Việt Nam (vn-standard) bám sát báo cáo mẫu: tự động tách Section an toàn (Bìa / Tiền nội dung La Mã / Nội dung chính Ả Rập), Heading 1–4 (Heading 1 căn giữa IN HOA), TOC phân cấp & TableofFigures chữ đứng, bảng màu cơ bản 4 màu, bảo toàn 100% văn bản gốc, 2 backend đối xứng (python-docx và thuần Python) dùng chung lõi phân tích & kiểm định OOXML."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -28,7 +32,23 @@ examples = [
     "pillow>=10.0.0",
 ]
 
+[project.scripts]
+docx-format = "format_docx:main"
+
 [project.urls]
 Homepage = "https://github.com/tuanbui69/docx-report-formatter"
 Repository = "https://github.com/tuanbui69/docx-report-formatter"
 Issues = "https://github.com/tuanbui69/docx-report-formatter/issues"
+
+[tool.setuptools]
+package-dir = {"" = "scripts"}
+py-modules = [
+    "report_spec",
+    "doc_analyzer",
+    "ooxml_audit",
+    "backend_docx",
+    "backend_stdlib",
+    "format_docx",
+    "package_skill",
+    "install_skill",
+]

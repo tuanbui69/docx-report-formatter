@@ -7,7 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  test-full:
+    name: Test Full (python-docx + stdlib parity) — Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -23,13 +24,36 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
+      - name: Install package with verification dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "python-docx>=1.1.0" "lxml>=5.0.0" "pypdf>=4.0.0"
+          python -m pip install -e ".[verify,examples]"
 
-      - name: Run unit tests
-        run: python tests/test_formatter.py
+      - name: Run full unittest suite
+        run: python -m unittest discover -s tests -v
 
-      - name: Build Web and Agent skill bundles
-        run: python scripts/package_skill.py
+      - name: Verify CLI entrypoint & skill packaging
+        run: |
+          docx-format examples/bao_cao_mau_goc.docx --inspect
+          python scripts/package_skill.py
+          python scripts/install_skill.py --dry-run --target detected
+
+  test-stdlib-only:
+    name: Test Pure-Stdlib Environment (Zero Third-Party Deps)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build flat Web bundle and test with zero external dependencies
+        run: |
+          python scripts/package_skill.py --mode web --out-dir /tmp/dist_web
+          python /tmp/dist_web/web/docx-report-formatter/format_docx.py examples/bao_cao_mau_goc.docx --inspect
+          python /tmp/dist_web/web/docx-report-formatter/format_docx.py examples/bao_cao_mau_goc.docx -o /tmp/out_stdlib.docx
+          python -c "import sys; sys.path.insert(0, '/tmp/dist_web/web/docx-report-formatter'); from ooxml_audit import audit_docx; res = audit_docx('/tmp/out_stdlib.docx'); print(res); assert res['passed'] and res['update_fields_enabled']"

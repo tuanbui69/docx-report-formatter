@@ -1,11 +1,12 @@
 """
 package_skill.py
 ================
-Đóng gói skill `docx-report-formatter` thành hai bản phân phối sạch (không chứa
-.git, __pycache__, tests/):
-1. Gói AI Web (5 file phẳng + .zip): tối ưu cho Gemini Web, ChatGPT Web, Claude Web.
-2. Gói AI Agent (cấu trúc chuẩn SKILL.md + scripts/ + references/ + .zip):
-   phù hợp cho Claude.ai Custom Skill, Antigravity, Claude Code, Codex, Cursor.
+Đóng gói skill `docx-report-formatter` (v1.0.0) thành hai bản phân phối sạch
+(không chứa .git, __pycache__, tests/):
+1. Gói AI Web (7 file phẳng + .zip): 6 module Python + SKILL.md cho Gemini Web,
+   ChatGPT Web, Claude Web.
+2. Gói AI Agent (8 file chuẩn + .zip): SKILL.md + scripts/ (6 module) + references/
+   cho Antigravity, Claude Code, Codex, Cursor, Claude.ai Custom Skill.
 
 Cách dùng:
     py -3 scripts/package_skill.py
@@ -21,21 +22,22 @@ from typing import Sequence, Tuple
 
 SKILL_NAME = "docx-report-formatter"
 
+RUNTIME_MODULES: Tuple[str, ...] = (
+    "report_spec.py",
+    "doc_analyzer.py",
+    "ooxml_audit.py",
+    "backend_docx.py",
+    "backend_stdlib.py",
+    "format_docx.py",
+)
+
 WEB_BUNDLE_FILES: Tuple[Tuple[str, str], ...] = (
     ("SKILL.md", "SKILL.md"),
-    ("scripts/format_docx.py", "format_docx.py"),
-    ("scripts/docx_helpers.py", "docx_helpers.py"),
-    ("scripts/report_presets.py", "report_presets.py"),
-    ("scripts/stdlib_fallback.py", "stdlib_fallback.py"),
-)
+) + tuple((f"scripts/{mod}", mod) for mod in RUNTIME_MODULES)
 
 AGENT_BUNDLE_FILES: Tuple[Tuple[str, str], ...] = (
     ("SKILL.md", "SKILL.md"),
-    ("scripts/format_docx.py", "scripts/format_docx.py"),
-    ("scripts/docx_helpers.py", "scripts/docx_helpers.py"),
-    ("scripts/report_presets.py", "scripts/report_presets.py"),
-    ("scripts/stdlib_fallback.py", "scripts/stdlib_fallback.py"),
-    ("scripts/reformat_report.py", "scripts/reformat_report.py"),
+) + tuple((f"scripts/{mod}", f"scripts/{mod}") for mod in RUNTIME_MODULES) + (
     ("references/vietnam-report-standards.md", "references/vietnam-report-standards.md"),
 )
 
@@ -69,7 +71,7 @@ def _write_bundle(
 
 
 def build_web_bundle(repo_root: str, out_root: str) -> Tuple[Path, Path]:
-    """Tạo gói 5 file phẳng cho các AI bản web (Gemini Web, ChatGPT Web, Claude Web)."""
+    """Tạo gói phẳng cho các AI bản web (Gemini Web, ChatGPT Web, Claude Web)."""
     root = Path(repo_root).resolve()
     out_dir = Path(out_root).resolve()
     return _write_bundle(
@@ -81,7 +83,7 @@ def build_web_bundle(repo_root: str, out_root: str) -> Tuple[Path, Path]:
 
 
 def build_agent_bundle(repo_root: str, out_root: str) -> Tuple[Path, Path]:
-    """Tạo gói chuẩn Agent Skills (SKILL.md + scripts/ + references/) cho AI Agent & Claude Skill."""
+    """Tạo gói chuẩn Agent Skills (SKILL.md + scripts/ + references/) cho AI Agent."""
     root = Path(repo_root).resolve()
     out_dir = Path(out_root).resolve()
     return _write_bundle(
