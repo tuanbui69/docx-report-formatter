@@ -46,8 +46,7 @@ try:
 except ImportError:
     HAS_PILLOW = False
 
-from docx_helpers import (
-    SECTPR_ORDER,
+from backend_docx import (
     collapse_empty_paragraph,
     remove_xml_child,
     set_cell_margins,
@@ -64,6 +63,7 @@ from format_docx import (
     inspect_pdf_summary,
     reformat_docx,
 )
+from report_spec import SECTPR_ORDER, VERSION
 
 
 def _load_ttf_font(candidates, size: int):
@@ -154,7 +154,7 @@ def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
             "lines": [
                 "• Khổ A4, lề 2 - 2 - 3 - 2 cm",
                 "• Đồng bộ Times New Roman 4 vùng",
-                "• Tạo/gắn Style Heading 1–3",
+                "• Tạo/gắn Style Heading 1–4",
                 "• Cố định bảng & co giãn ảnh",
                 "• Bảo vệ trang bìa & trang Ngang",
             ],
@@ -205,7 +205,7 @@ def create_pipeline_diagram(out_png: Path, *, use_pillow: bool = True) -> Path:
 
     draw.text(
         (w // 2, h - 36),
-        "Hỗ trợ song song python-docx (OOXML) và động cơ dự phòng thuần Python (stdlib_fallback.py)",
+        "Hỗ trợ song song python-docx (backend_docx.py) và động cơ thuần Python (backend_stdlib.py)",
         fill="#000000",
         font=f_sub,
         anchor="mm",
@@ -437,7 +437,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
     set_table_borders(meta_tbl, color_hex="FFFFFF", sz="0", val="none", inside_v=False)
     meta_rows = [
         ("Mã tài liệu:", "BCKT-2026-01"),
-        ("Quy chuẩn áp dụng:", "vn-standard (docx-report-formatter v0.4.0)"),
+        ("Quy chuẩn áp dụng:", f"vn-standard (docx-report-formatter v{VERSION})"),
         ("Đơn vị thực hiện:", "Nhóm Chuẩn hóa Tài liệu Kỹ thuật"),
         ("Người lập báo cáo:", "Nguyễn Văn An"),
         ("Ngày hoàn thành:", "11/12/2026"),
@@ -682,7 +682,7 @@ def build_raw_sample_docx(raw_path: Path, diagram_png: Path) -> Path:
         ("2", "Lề trang (Trên / Dưới / Trái / Phải)", "2.0 / 2.0 / 3.0 / 2.0 cm (vùng in 16.0 cm)", "Phụ lục I Nghị định 30/2020/NĐ-CP"),
         ("3", "Phông chữ & Mã ký tự", "Times New Roman (4 vùng Unicode); Consolas", "TCVN 6909:2001; Nghị định 30/2020/NĐ-CP"),
         ("4", "Văn xuôi nội dung", "13.0 pt, giãn dòng 1.3, thụt đầu dòng 1.0 cm, JUSTIFY", "Dải chuẩn 13–14 pt, lùi đầu dòng 1–1.27 cm"),
-        ("5", "Phân cấp Heading 1 / 2 / 3", "H1 15 pt HOA; H2 13.5 pt đậm; H3 13 pt nghiêng (#000000)", "Tạo outlineLvl hỗ trợ Mục lục; mỗi mục lớn sang trang mới"),
+        ("5", "Phân cấp Heading 1–4", "H1 15 pt HOA căn giữa; H2 13.5 pt đậm; H3 13 pt đậm nghiêng; H4 13 pt nghiêng (#000000)", "Tạo outlineLvl hỗ trợ Mục lục phân cấp; mỗi mục lớn sang trang mới"),
         ("6", "Bảng biểu & Chú thích", "Bảng 11.5 pt (tiêu đề #F2F2F2, viền #808080); Caption 11.5 pt Italic #000000", "Lặp tiêu đề tblHeader; chống vỡ dòng cantSplit"),
         ("7", "Đầu trang / Chân trang", "Không đầu trang; chân trang căn giữa i, ii... / 1, 2... (10.0 pt)", "Ẩn trên trang bìa; tiền nội dung La Mã; nội dung từ 1"),
     ]

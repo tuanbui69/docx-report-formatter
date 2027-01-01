@@ -18,9 +18,15 @@ Cách dùng:
 """
 
 import argparse
+import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
 
 from package_skill import AGENT_BUNDLE_FILES, SKILL_NAME
 

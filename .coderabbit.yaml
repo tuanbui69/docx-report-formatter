@@ -41,30 +41,30 @@ reviews:
     - path: "scripts/**/*.py"
       instructions: >-
         Tập trung phát hiện lỗi logic, edge-case xử lý OOXML/XML (đặc biệt thứ tự
-        phần tử trong sectPr/pPr/rPr, quan hệ header/footer và namespace WordprocessingML)
-        và đảm bảo nguyên tắc tuyệt đối không làm biến đổi nội dung văn bản gốc.
-        Khi thay đổi hành vi ở format_docx.py hoặc docx_helpers.py, kiểm tra tính
-        đồng bộ tương ứng với động cơ dự phòng thuần Python trong stdlib_fallback.py
-        và cấu hình dùng chung trong report_presets.py.
+        phần tử trong sectPr/pPr/rPr/tblPr/tcPr, quan hệ header/footer, styleId
+        bản địa hóa Word tiếng Việt và namespace WordprocessingML) và đảm bảo bất biến
+        tuyệt đối không làm biến đổi nội dung văn bản gốc. Khi thay đổi hành vi ở
+        backend_docx.py, kiểm tra tính đối xứng 100% với backend_stdlib.py cùng lõi
+        dùng chung report_spec.py, doc_analyzer.py và ooxml_audit.py.
     - path: "scripts/package_skill.py"
       instructions: >-
-        Kiểm tra danh sách file đóng gói cho cả gói web và gói agent đảm bảo khớp
-        với các module đang import và tài liệu trong SKILL.md, references/.
+        Kiểm tra danh sách 6 module runtime đóng gói cho cả gói web phẳng và gói agent
+        đảm bảo khớp với import thực tế, SKILL.md và references/.
     - path: "tests/**/*.py"
       instructions: >-
-        Đánh giá độ phủ edge-case, tính thực chất của assertion và khả năng chạy
-        độc lập đa nền tảng (Windows và Ubuntu CI), bao gồm cả trường hợp kiểm thử
-        song song engine python-docx và stdlib_fallback.
+        Đánh giá độ phủ edge-case, hợp đồng đối xứng (parity) giữa backend_docx và
+        backend_stdlib, khả năng chạy độc lập đa nền tảng (Windows và Ubuntu CI),
+        bao gồm cả môi trường thuần stdlib.
     - path: "SKILL.md"
       instructions: >-
         Đối chiếu tên cờ dòng lệnh, giá trị mặc định và đường dẫn script được mô tả
         trong tài liệu với cài đặt thực tế trong scripts/format_docx.py và
-        scripts/report_presets.py; không chỉnh sửa phong cách hành văn tiếng Việt.
+        scripts/report_spec.py; không chỉnh sửa phong cách hành văn tiếng Việt.
     - path: "references/**/*.md"
       instructions: >-
         Kiểm tra tính nhất quán thông số quy chuẩn Việt Nam (khổ A4, lề, font,
-        bảng màu cơ bản 4 màu, sang trang mục lớn, đánh số trang, Nghị định 30)
-        so với scripts/report_presets.py.
+        bảng màu cơ bản 4 màu, Heading 1-4, H1 căn giữa, TOC phân cấp, TableofFigures
+        chữ đứng, tự tách Section, đánh số trang, Nghị định 30) so với scripts/report_spec.py.
 
 chat:
   auto_reply: true
